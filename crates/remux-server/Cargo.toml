@@ -82,6 +82,8 @@ itertools = "0.14.0"
 tempfile = "3.20.0"
 flate2 = "1.1.1"
 tar = "0.4.44"
+zip = { version = "8.6.0", default-features = false, features = ["deflate", "bzip2"] }
+sevenz-rust2 = { version = "0.23.0", default-features = false, features = ["bzip2", "ppmd", "deflate"] }
 #reqwest-middleware = { version = "0.4", default-features = false, features = ["rustls-tls"] }
 remux-sdks = { path = "../remux-sdks", features = ["native", "sqlx"] }
 remux-utils = { path = "../remux-utils", features = ["sqlx"] }
@@ -161,3 +163,4 @@ chrono = { version = "0.4", features = ["serde"] }
 httpmock = "0.7"
 tikv-jemalloc-ctl = "0.7"
 opentelemetry_sdk = { version = "0.32.1", features = ["testing"] }
+sevenz-rust2 = { version = "0.23.0", default-features = false, features = ["compress", "bzip2", "ppmd", "deflate"] }
