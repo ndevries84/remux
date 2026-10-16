@@ -380,6 +380,7 @@ pub async fn init_app(
         signals,
         started_at: Utc::now(),
         games: games::GamesIndex::default(),
+        moonfin_settings: api::moonfin_settings::SettingsHub::default(),
     };
     // A no-op unless `otlp_endpoint` installed a meter provider.
     playback_session::register_metrics(
@@ -513,6 +514,8 @@ pub struct AppContext {
     pub started_at: chrono::DateTime<chrono::Utc>,
     /// Lazily-scanned index of retro games (see [`games`]).
     pub games: games::GamesIndex,
+    /// Moonfin settings-sync state (SSE fan-out, admin defaults cache).
+    pub moonfin_settings: api::moonfin_settings::SettingsHub,
 }
 
 impl AppContext {
