@@ -38,6 +38,7 @@ pub mod db;
 #[cfg(feature = "desktop")]
 pub mod embedded_static;
 pub mod ids;
+pub mod games;
 pub mod intro;
 mod iptv;
 pub mod localization;
@@ -185,7 +186,11 @@ pub fn load_config(
     env: config::Environment,
 ) -> std::result::Result<Config, config::ConfigError> {
     config::Config::builder()
-        .add_source(env.try_parsing(true))
+        .add_source(
+            env.try_parsing(true)
+                .list_separator(",")
+                .with_list_parse_key("games_roots"),
+        )
         .build()?
         .try_deserialize()
 }
@@ -374,6 +379,7 @@ pub async fn init_app(
         addons,
         signals,
         started_at: Utc::now(),
+        games: games::GamesIndex::default(),
     };
     // A no-op unless `otlp_endpoint` installed a meter provider.
     playback_session::register_metrics(
@@ -505,6 +511,8 @@ pub struct AppContext {
     pub signals: signals::Signals,
     /// When this server process started.
     pub started_at: chrono::DateTime<chrono::Utc>,
+    /// Lazily-scanned index of retro games (see [`games`]).
+    pub games: games::GamesIndex,
 }
 
 impl AppContext {
@@ -727,6 +735,18 @@ pub struct Config {
     /// Where the analytics are sent (`ANALYTICS_ENDPOINT`).
     #[serde(default = "default_analytics_endpoint")]
     pub analytics_endpoint: String,
+    /// Enables the retro-games feature (synthetic Games view and, later, the
+    /// `/moonfin/games` endpoints). Off by default.
+    #[serde(default)]
+    pub games_enabled: bool,
+    /// Root directories scanned for games, laid out as
+    /// `<root>/<System>/[<Game>/]<rom>`. As an environment variable this is a
+    /// comma-separated list (`GAMES_ROOTS=/roms,/more-roms`).
+    #[serde(default)]
+    pub games_roots: Vec<String>,
+    /// Display name of the synthetic Games view.
+    #[serde(default = "default_games_library_name")]
+    pub games_library_name: String,
 }
 
 /// Off in this crate's unit tests, so they never ping the real endpoint.
@@ -772,6 +792,10 @@ impl Config {
                 .clone()
         })
     }
+}
+
+fn default_games_library_name() -> String {
+    "Games".to_string()
 }
 
 fn default_jellyfin_version() -> String {
@@ -941,6 +965,9 @@ impl Default for Config {
             otlp_protocol: OtlpProtocol::default(),
             analytics_enabled: default_analytics_enabled(),
             analytics_endpoint: default_analytics_endpoint(),
+            games_enabled: false,
+            games_roots: Vec::new(),
+            games_library_name: default_games_library_name(),
         }
         .resolve()
     }

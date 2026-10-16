@@ -1967,6 +1967,18 @@ pub(crate) async fn user_views(
     if has_channels {
         items.push(livetv_view_item());
     }
+    if crate::games::is_active(
+        &state
+            .ctx
+            .config,
+    ) {
+        items.push(crate::games::games_view_item(
+            &state
+                .ctx
+                .config
+                .games_library_name,
+        ));
+    }
 
     let count = items.len() as i64;
     let result = ItemsQueryResultBuilder::with_dtos(user, device, items, count)
