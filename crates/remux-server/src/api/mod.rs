@@ -22,6 +22,7 @@ pub mod media_trackers;
 pub mod metadata;
 pub mod moonfin_emulator;
 pub mod moonfin_games;
+pub mod moonfin_settings;
 pub mod movies;
 pub mod music;
 pub mod networking;
