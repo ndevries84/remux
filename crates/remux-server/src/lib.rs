@@ -145,6 +145,7 @@ pub async fn init_app_with_ctx(config: Config) -> Result<(Router, AppContext)> {
 pub async fn serve(config: Config) -> Result<()> {
     let addr = std::net::SocketAddr::new(config.host, config.port);
     let (router, ctx) = init_app_from_filesystem(config).await?;
+    spawn_games_warmup(&ctx);
     tokio::select! {
         result = bind_and_serve(router, addr) => result,
         Ok(()) = shutdown_signal() => {
@@ -168,6 +169,27 @@ async fn shutdown_signal() -> std::io::Result<()> {
         result = tokio::signal::ctrl_c() => result,
         _ = terminate.recv() => Ok(()),
     }
+}
+
+/// Scans the games library and loads its metadata databases in the
+/// background, so the first game opened after a restart already has its
+/// genre, description and the rest. Never blocks a request; does nothing when
+/// games are not active. Part of starting a server (not of building the app),
+/// so tests that arrange their library after boot are unaffected.
+pub fn spawn_games_warmup(ctx: &AppContext) {
+    if !games::is_active(&ctx.config) {
+        return;
+    }
+    let ctx = ctx.clone();
+    tokio::spawn(async move {
+        let snap = ctx
+            .games
+            .snapshot(&ctx.config)
+            .await;
+        ctx.game_meta
+            .warm(&ctx.config, &snap)
+            .await;
+    });
 }
 
 pub async fn bind_and_serve(router: Router, addr: std::net::SocketAddr) -> Result<()> {

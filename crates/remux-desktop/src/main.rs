@@ -236,6 +236,7 @@ async fn serve(
             }
         })
         .await?;
+    remux_server::spawn_games_warmup(&ctx);
     let _ = app.set(ctx);
     remux_server::bind_and_serve(router, addr).await
 }
