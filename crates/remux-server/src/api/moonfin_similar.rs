@@ -114,13 +114,11 @@ pub async fn moonfin_similar(
         &state,
         SimilarItemsRequest {
             id: media.id,
-            user_id: session
-                .user
-                .id,
             limit: q.limit,
             offset: 0,
             exclude: &q.exclude,
-            policy: Some(&session.user),
+            user: &session.user,
+            fields: None,
         },
     )
     .await;

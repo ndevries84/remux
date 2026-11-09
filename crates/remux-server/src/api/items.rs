@@ -1754,14 +1754,13 @@ pub async fn items(
         .is_some_and(|p| games_view_for(&state, p).is_some())
     {
         // The synthetic Games view has no DB children.
-        return Ok(Json(api::BaseItemDtoQueryResult {
-            items: vec![],
-            total_record_count: 0,
-            start_index: q
+        return Ok(Json(serde_json::json!({
+            "Items": [],
+            "TotalRecordCount": 0,
+            "StartIndex": q
                 .start_index
                 .unwrap_or(0),
-            ..Default::default()
-        })
+        }))
         .into_response());
     }
     let items = get_items(state.clone(), &user, &session.device, q.clone(), true)
@@ -4559,15 +4558,9 @@ pub(crate) async fn similar_items_for(
         id: Some(ids),
         user_id: Some(user.id),
         include_user_state: true,
-        include_relations: api::fields_include_relations(
-            fields,
-        ),
-        include_people: Some(api::fields_include_people(
-            fields,
-        )),
-        include_tags: Some(api::fields_include_tags(
-            fields,
-        )),
+        include_relations: api::fields_include_relations(fields),
+        include_people: Some(api::fields_include_people(fields)),
+        include_tags: Some(api::fields_include_tags(fields)),
         ..Default::default()
     };
     let result = db::Media::get_by_filter(
