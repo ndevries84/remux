@@ -190,43 +190,44 @@ pub async fn moonfin_tmdb_next_episode(
 pub struct ProductionCompaniesQuery {
     #[serde(rename = "tmdbId", alias = "tmdbid", alias = "TmdbId")]
     tmdb_id: Option<String>,
+    #[serde(rename = "type", alias = "Type")]
+    kind: Option<String>,
 }
 
-/// Moonbase `StudioCompaniesResponse`.
-#[derive(Debug, Serialize, PartialEq, Eq)]
-struct StudioCompaniesResponse {
-    success: bool,
-    error: Option<&'static str>,
-    companies: Vec<serde_json::Value>,
-}
-
-/// Feature-off stub for Moonbase parity (avoids 404 retry storms). Remux has no
-/// per-user TMDB key or studio cache, so this answers Moonbase's
-/// "not configured" branch: `200 {success:false, error, companies:[]}`. A
-/// missing `tmdbId` is `400 {"Error":...}` as in Moonbase.
+/// `GET /moonfin/tmdb/productioncompanies`. A missing `tmdbId` is
+/// `400 {"Error":...}` as in Moonbase. Without a TMDB key this answers
+/// Moonbase's "not configured" branch, `200 {success:false, error,
+/// companies:[]}`; with one the companies (and networks) come from TMDB, see
+/// [`moonfin_tmdb_proxy`](super::moonfin_tmdb_proxy).
 #[get("/moonfin/tmdb/productioncompanies")]
 pub async fn moonfin_tmdb_production_companies(
-    _session: AuthSession,
+    State(state): State<AppState>,
+    session: AuthSession,
     Query(q): Query<ProductionCompaniesQuery>,
 ) -> Response {
-    if q.tmdb_id
+    let Some(tmdb_id) = q
+        .tmdb_id
         .as_deref()
-        .is_none_or(|v| {
-            v.trim()
+        .filter(|v| {
+            !v.trim()
                 .is_empty()
         })
-    {
+    else {
         return error_response(
             StatusCode::BAD_REQUEST,
             "Missing required parameter: tmdbId",
         );
-    }
-    Json(StudioCompaniesResponse {
-        success: false,
-        error: Some("No TMDB API key configured."),
-        companies: Vec::new(),
-    })
-    .into_response()
+    };
+    super::moonfin_tmdb_proxy::production_companies(
+        &state,
+        session
+            .user
+            .id,
+        tmdb_id,
+        q.kind
+            .as_deref(),
+    )
+    .await
 }
 
 #[cfg(test)]

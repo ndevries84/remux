@@ -926,6 +926,17 @@ pub struct Config {
     /// How long fetched MDBList ratings stay fresh, in hours (Moonbase: 7 days).
     #[serde(default = "default_mdblist_cache_ttl_hours")]
     pub mdblist_cache_ttl_hours: u64,
+    /// Server-wide TMDB API key (`TMDB_API_KEY`; a v3 key or a v4 `eyJ...`
+    /// bearer token). Powers the Moonfin TMDB proxy routes for every user;
+    /// users may also supply their own key in their synced settings. This is
+    /// separate from the metadata addon's `tmdb_api_key` server setting (which
+    /// falls back to a bundled key). Never logged or serialized.
+    #[serde(default)]
+    pub tmdb_api_key: Option<Secret>,
+    /// Base URL for TMDB's image CDN (overridable for tests). Used for studio
+    /// logos and the `Moonfin/Tmdb/Thumb` redirect.
+    #[serde(default = "default_tmdb_image_base_url")]
+    pub tmdb_image_base_url: String,
 }
 
 /// A credential that never reveals itself through `Debug` or `Serialize`
@@ -955,6 +966,10 @@ impl Serialize for Secret {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str("<redacted>")
     }
+}
+
+fn default_tmdb_image_base_url() -> String {
+    "https://image.tmdb.org/t/p/".to_string()
 }
 
 fn default_mdblist_base_url() -> String {
@@ -1218,6 +1233,15 @@ impl Config {
             .map(str::trim)
             .filter(|k| !k.is_empty())
     }
+
+    /// The configured server-wide TMDB key for the Moonfin proxy, if non-blank.
+    pub fn tmdb_key(&self) -> Option<&str> {
+        self.tmdb_api_key
+            .as_ref()
+            .map(Secret::expose)
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+    }
 }
 
 impl Default for Config {
@@ -1283,6 +1307,8 @@ impl Default for Config {
             mdblist_api_key: None,
             mdblist_base_url: default_mdblist_base_url(),
             mdblist_cache_ttl_hours: default_mdblist_cache_ttl_hours(),
+            tmdb_api_key: None,
+            tmdb_image_base_url: default_tmdb_image_base_url(),
         }
         .resolve()
     }

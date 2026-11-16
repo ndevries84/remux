@@ -40,6 +40,7 @@ pub mod moonfin_similar;
 pub(crate) mod moonfin_test_support;
 pub mod moonfin_themes;
 pub mod moonfin_tmdb;
+pub mod moonfin_tmdb_proxy;
 pub mod moonfin_web;
 pub mod movies;
 pub mod music;

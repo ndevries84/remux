@@ -732,7 +732,13 @@ async fn status(state: &AppState, headers: &HeaderMap) -> Result<Value, sqlx::Er
     let web_app = web["present"] == true;
 
     Ok(json!({
-        "ping": ping_body(eff.mdblist_key.is_some()),
+        "ping": ping_body(
+            eff.mdblist_key
+                .is_some(),
+            config
+                .tmdb_key()
+                .is_some(),
+        ),
         "games": {
             "enabled": config.games_enabled,
             "active": active,

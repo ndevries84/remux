@@ -594,12 +594,18 @@ pub async fn moonfin_ping(
         .await
         .mdblist_key
         .is_some();
-    Json(ping_body(mdblist)).into_response()
+    let tmdb = state
+        .ctx
+        .config
+        .tmdb_key()
+        .is_some();
+    Json(ping_body(mdblist, tmdb)).into_response()
 }
 
 /// The `Ping` payload: which optional Moonfin features this server offers.
-/// `mdblist_available` is whether an effective server MDBList key exists.
-pub(crate) fn ping_body(mdblist_available: bool) -> Value {
+/// `mdblist_available` / `tmdb_available` are whether a server-wide MDBList /
+/// TMDB key exists (as in Moonbase, a user's own key does not count).
+pub(crate) fn ping_body(mdblist_available: bool, tmdb_available: bool) -> Value {
     json!({
         "installed": true,
         "version": env!("CARGO_PKG_VERSION"),
@@ -608,8 +614,11 @@ pub(crate) fn ping_body(mdblist_available: bool) -> Value {
         "seerrEnabled": false,
         "seerrUrl": null,
         "mdblistAvailable": mdblist_available,
-        "tmdbAvailable": false,
-        "tmdbThumbsSupported": false,
+        "tmdbAvailable": tmdb_available,
+        "tmdbThumbsSupported": true,
+        "tmdbPersonLinksSupported": true,
+        "tmdbReviewsSupported": true,
+        "tmdbDetailsSupported": true,
         "messagesSupported": false,
         "recommendationsSupported": true,
     })
@@ -1265,7 +1274,10 @@ mod tests {
                 "seerrUrl": null,
                 "mdblistAvailable": false,
                 "tmdbAvailable": false,
-                "tmdbThumbsSupported": false,
+                "tmdbThumbsSupported": true,
+                "tmdbPersonLinksSupported": true,
+                "tmdbReviewsSupported": true,
+                "tmdbDetailsSupported": true,
                 "messagesSupported": false,
                 "recommendationsSupported": true,
             })
