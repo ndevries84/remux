@@ -38,6 +38,7 @@ pub mod moonfin_server_settings;
 pub mod moonfin_settings;
 pub mod moonfin_settings_compat;
 pub mod moonfin_similar;
+pub mod moonfin_studio_logos;
 #[cfg(test)]
 pub(crate) mod moonfin_test_support;
 pub mod moonfin_themes;

@@ -45,19 +45,19 @@ use crate::{
 };
 
 pub(crate) const NO_KEY_MESSAGE: &str = "No TMDB API key configured. Add your key in Moonfin Settings, or ask your server admin to set a server-wide key.";
-const STUDIO_NO_KEY_MESSAGE: &str = "No TMDB API key configured.";
+pub(super) const STUDIO_NO_KEY_MESSAGE: &str = "No TMDB API key configured.";
 const MISSING_TMDB_ID: &str = "Missing required parameter: tmdbId";
 
 const RATINGS_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const ENTRY_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-const STUDIO_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+pub(super) const STUDIO_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const LOGO_CACHE_BYTES: u64 = 16 * 1024 * 1024;
-const LOGO_SIZE: &str = "w500";
+pub(super) const LOGO_SIZE: &str = "w500";
 const THUMB_SIZE: &str = "w1280";
 const AVATAR_BASE: &str = "https://image.tmdb.org/t/p/w185";
 const TICKS_PER_MINUTE: i64 = 600_000_000;
 
-static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+pub(super) static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
     // No redirects: a v3 key travels in the query string and must never follow
     // a redirect to another host.
     reqwest::Client::builder()
@@ -70,9 +70,10 @@ static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
 });
 
 /// Mapped responses and small lookups, keyed by request.
-static CACHE: LazyLock<Store> = LazyLock::new(|| Store::new(10_000));
+pub(super) static CACHE: LazyLock<Store> = LazyLock::new(|| Store::new(10_000));
 /// Studio logo PNGs.
-static LOGOS: LazyLock<Store> = LazyLock::new(|| Store::new_weighted(LOGO_CACHE_BYTES));
+pub(super) static LOGOS: LazyLock<Store> =
+    LazyLock::new(|| Store::new_weighted(LOGO_CACHE_BYTES));
 
 // ---------------------------------------------------------------------------
 // Upstream access
@@ -80,7 +81,7 @@ static LOGOS: LazyLock<Store> = LazyLock::new(|| Store::new_weighted(LOGO_CACHE_
 
 /// Why an upstream call produced nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Failure {
+pub(super) enum Failure {
     RateLimited,
     Status(u16),
     Other(String),
@@ -92,7 +93,7 @@ impl Failure {
     }
 
     /// Moonbase's wording for the `error` field.
-    fn message(&self) -> String {
+    pub(super) fn message(&self) -> String {
         match self {
             Failure::RateLimited => "TMDB rate limit reached. Try again later.".into(),
             Failure::Status(code) => format!("TMDB returned status {code}"),
@@ -127,7 +128,7 @@ fn build_url(
     Ok(url)
 }
 
-async fn get_json(
+pub(super) async fn get_json(
     config: &Config,
     key: &str,
     segments: &[&str],
@@ -175,7 +176,7 @@ fn cache_put<T: Send + Sync + 'static>(key: String, value: T, ttl: Duration) {
 
 /// The key to use for this user: their own synced `tmdbApiKey`, else the
 /// server-wide one.
-async fn key_for(state: &AppState, user: Uuid) -> Option<String> {
+pub(super) async fn key_for(state: &AppState, user: Uuid) -> Option<String> {
     let own = match resolved_profile(state, user, "global").await {
         Ok(profile) => profile
             .get("tmdbApiKey")
@@ -1047,12 +1048,12 @@ fn metadata_language(configured: Option<&str>) -> String {
     }
 }
 
-fn str_of<'a>(v: &'a Value, name: &str) -> Option<&'a str> {
+pub(super) fn str_of<'a>(v: &'a Value, name: &str) -> Option<&'a str> {
     v.get(name)?
         .as_str()
 }
 
-fn array_of<'a>(v: &'a Value, name: &str) -> &'a [Value] {
+pub(super) fn array_of<'a>(v: &'a Value, name: &str) -> &'a [Value] {
     v.get(name)
         .and_then(Value::as_array)
         .map_or(&[], Vec::as_slice)
@@ -1403,22 +1404,22 @@ pub async fn moonfin_tmdb_details(
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-struct StudioCompany {
-    id: i64,
-    name: String,
-    has_logo: bool,
-    logo_url: Option<String>,
+pub(super) struct StudioCompany {
+    pub(super) id: i64,
+    pub(super) name: String,
+    pub(super) has_logo: bool,
+    pub(super) logo_url: Option<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
-struct StudioCompaniesResponse {
-    success: bool,
-    error: Option<String>,
-    companies: Vec<StudioCompany>,
+pub(super) struct StudioCompaniesResponse {
+    pub(super) success: bool,
+    pub(super) error: Option<String>,
+    pub(super) companies: Vec<StudioCompany>,
 }
 
 impl StudioCompaniesResponse {
-    fn failed(error: impl Into<String>) -> Self {
+    pub(super) fn failed(error: impl Into<String>) -> Self {
         Self {
             success: false,
             error: Some(error.into()),
@@ -1433,13 +1434,13 @@ fn network_cache_id(network_id: i64) -> i64 {
     -network_id
 }
 
-fn logo_path_key(company_id: i64) -> String {
+pub(super) fn logo_path_key(company_id: i64) -> String {
     format!("tmdb:studio-logo-path:{company_id}")
 }
 
 /// Companies then networks of a title, with the logo path of each that has one.
 /// Entries without a name are dropped.
-fn parse_companies(details: &Value) -> Vec<(i64, String, Option<String>)> {
+pub(super) fn parse_companies(details: &Value) -> Vec<(i64, String, Option<String>)> {
     let companies = array_of(details, "production_companies")
         .iter()
         .map(|c| (c, false));
