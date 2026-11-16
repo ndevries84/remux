@@ -114,6 +114,12 @@ impl Task for JellyfinImportTask {
                     user.is_admin = is_admin;
                     user.save(&ctx.db)
                         .await?;
+                    crate::api::users::store_default_avatar(
+                        &ctx.config
+                            .data_dir,
+                        &user.id,
+                    )
+                    .await;
                     debug!("created user '{username}'");
                     users_created += 1;
                     user

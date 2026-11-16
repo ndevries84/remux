@@ -1265,6 +1265,14 @@ pub async fn create_user(
             .db,
     )
     .await?;
+    store_default_avatar(
+        &state
+            .ctx
+            .config
+            .data_dir,
+        &user.id,
+    )
+    .await;
     state
         .ctx
         .signals
@@ -2301,6 +2309,46 @@ async fn upload_avatar_for(
     Ok(())
 }
 
+/// Neutral avatar stored for every newly created user.
+static DEFAULT_AVATAR: &[u8] = include_bytes!("../../assets/default-avatar.png");
+
+/// Store the embedded default avatar for a freshly created user, exactly as an
+/// upload would. Best-effort: failures are logged and never propagate, and an
+/// existing avatar file is never overwritten.
+pub async fn store_default_avatar(data_dir: &std::path::Path, user_id: &Uuid) {
+    let path = avatar_path(data_dir, user_id);
+    if let Some(parent) = path.parent()
+        && let Err(e) = tokio::fs::create_dir_all(parent).await
+    {
+        tracing::warn!(
+            "failed to create avatars directory for new user {user_id}: {e}"
+        );
+        return;
+    }
+    let result = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .await;
+    match result {
+        Ok(mut file) => {
+            if let Err(e) =
+                tokio::io::AsyncWriteExt::write_all(&mut file, DEFAULT_AVATAR).await
+            {
+                tracing::warn!(
+                    "failed to write default avatar for new user {user_id}: {e}"
+                );
+                drop(file);
+                let _ = tokio::fs::remove_file(&path).await;
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => tracing::warn!(
+            "failed to create default avatar for new user {user_id}: {e}"
+        ),
+    }
+}
+
 async fn delete_avatar_for(
     data_dir: &std::path::Path,
     user_id: &Uuid,
@@ -2536,9 +2584,10 @@ pub async fn get_password_reset_providers(
 #[cfg(test)]
 mod e2e_tests {
     use super::*;
+    use crate::Config;
     use crate::integration_test::{
         AUTH_HEADER, auth_header_with_token, authenticated_server, insert_test_source,
-        new_test_server,
+        new_test_server, new_test_server_with_config,
     };
     use http::header::HeaderValue;
     use serde_json::json;
@@ -2719,6 +2768,149 @@ mod e2e_tests {
         let other = sign_in(&server, OTHER_DEVICE).await;
         sign_in(&server, AUTH_HEADER).await;
         assert_token_works(&server, &other).await;
+    }
+
+    /// Config whose data dir is a throwaway directory, so avatar files never
+    /// land in the real data dir.
+    fn avatar_test_config(dir: &std::path::Path) -> Config {
+        Config {
+            database_url: Some("sqlite::memory:".into()),
+            torrent_http_port: None,
+            torrent_peer_port: None,
+            disable_dht: true,
+            disable_startup_tasks: true,
+            data_dir: dir.to_path_buf(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn new_users_get_a_default_avatar_that_can_be_replaced_and_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (server, _guard) =
+            new_test_server_with_config(avatar_test_config(dir.path()))
+                .await
+                .unwrap();
+        let token = server
+            .post("/users/authenticatebyname")
+            .add_header(
+                http::header::AUTHORIZATION,
+                HeaderValue::from_static(AUTH_HEADER),
+            )
+            .json(&json!({ "Username": "test", "Pw": "test" }))
+            .await
+            .json::<serde_json::Value>()["AccessToken"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let auth = auth_header_with_token(&token);
+
+        // The startup-wizard admin gets one too.
+        let admin_id = server
+            .get("/users")
+            .add_header(http::header::AUTHORIZATION, auth.clone())
+            .await
+            .json::<serde_json::Value>()[0]["Id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let resp = server
+            .get(&format!("/users/{admin_id}/images/Primary"))
+            .await;
+        resp.assert_status_ok();
+        assert_eq!(resp.header(http::header::CONTENT_TYPE), "image/png");
+
+        // Admin-created user.
+        let created = server
+            .post("/users/new")
+            .add_header(http::header::AUTHORIZATION, auth.clone())
+            .json(&json!({ "Name": "newbie", "Password": "pw" }))
+            .await
+            .json::<serde_json::Value>();
+        let id = created["Id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            created["PrimaryImageTag"].is_string(),
+            "PrimaryImageTag missing: {created}"
+        );
+
+        let resp = server
+            .get(&format!("/users/{id}/images/Primary"))
+            .await;
+        resp.assert_status_ok();
+        assert_eq!(resp.header(http::header::CONTENT_TYPE), "image/png");
+        assert_eq!(
+            resp.as_bytes()
+                .as_ref(),
+            DEFAULT_AVATAR
+        );
+
+        // Uploading a custom avatar replaces the default (a minimal JPEG header).
+        let jpeg: Vec<u8> =
+            vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, b'J', b'F', b'I', b'F'];
+        server
+            .post(&format!("/users/{id}/images/Primary"))
+            .add_header(http::header::AUTHORIZATION, auth.clone())
+            .bytes(
+                jpeg.clone()
+                    .into(),
+            )
+            .await;
+        let resp = server
+            .get(&format!("/users/{id}/images/Primary"))
+            .await;
+        resp.assert_status_ok();
+        assert_eq!(
+            resp.as_bytes()
+                .as_ref(),
+            jpeg.as_slice()
+        );
+        assert_eq!(resp.header(http::header::CONTENT_TYPE), "image/jpeg");
+
+        // Deleting still works: the avatar is gone and the tag clears.
+        server
+            .delete(&format!("/users/{id}/images/Primary"))
+            .add_header(http::header::AUTHORIZATION, auth.clone())
+            .await;
+        server
+            .get(&format!("/users/{id}/images/Primary"))
+            .expect_failure()
+            .await
+            .assert_status_not_found();
+        let dto = server
+            .get(&format!("/users/{id}"))
+            .add_header(http::header::AUTHORIZATION, auth)
+            .await
+            .json::<serde_json::Value>();
+        assert!(dto["PrimaryImageTag"].is_null(), "{dto}");
+    }
+
+    #[tokio::test]
+    async fn store_default_avatar_never_overwrites_and_never_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let uid = Uuid::new_v4();
+
+        // Missing `meta/avatars` is created; second call keeps existing file.
+        store_default_avatar(dir.path(), &uid).await;
+        assert_eq!(
+            std::fs::read(avatar_path(dir.path(), &uid)).unwrap(),
+            DEFAULT_AVATAR
+        );
+        std::fs::write(avatar_path(dir.path(), &uid), b"custom").unwrap();
+        store_default_avatar(dir.path(), &uid).await;
+        assert_eq!(
+            std::fs::read(avatar_path(dir.path(), &uid)).unwrap(),
+            b"custom"
+        );
+
+        // An unwritable location only logs; it must not panic.
+        let blocker = dir
+            .path()
+            .join("file");
+        std::fs::write(&blocker, b"x").unwrap();
+        store_default_avatar(&blocker, &Uuid::new_v4()).await;
     }
 
     #[tokio::test]

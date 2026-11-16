@@ -111,6 +111,25 @@ pub async fn post_startup_user(
                 .db,
         )
         .await?;
+        // `save_by_username` upserts: an existing user keeps its own id (and
+        // any avatar), so key the default avatar off the stored row.
+        if let Some(stored) = crate::db::User::get_by_username(
+            &state
+                .ctx
+                .db,
+            &user.username,
+        )
+        .await?
+        {
+            crate::api::users::store_default_avatar(
+                &state
+                    .ctx
+                    .config
+                    .data_dir,
+                &stored.id,
+            )
+            .await;
+        }
     }
     Ok(StatusCode::NO_CONTENT)
 }
