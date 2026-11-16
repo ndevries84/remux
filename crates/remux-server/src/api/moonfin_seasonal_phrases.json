@@ -1,0 +1,34 @@
+{
+  "_comment": "REMUX ADDITION, not part of the verbatim Moonbase copy in moonfin_seasonal_holidays.json. Remux stores no TMDB keyword tags, so a movie's title and description are matched against these phrases when its tags don't already match. Matching is case-insensitive on whole words (apostrophes and hyphens are word separators). 'phrases' match the raw text. 'weak' phrases match only after every 'exclude' phrase has been cut out of the text, to avoid idioms such as the Easter egg.",
+  "holidays": {
+    "newYear": {
+      "phrases": ["new year's eve", "new years eve", "new year's day", "new years day", "new year's", "new years"]
+    },
+    "valentines": {
+      "phrases": ["valentine's day", "valentines day", "valentine's"]
+    },
+    "easter": {
+      "phrases": ["easter bunny", "easter egg hunt", "easter sunday", "easter parade", "easter basket"],
+      "weak": ["easter"],
+      "exclude": ["easter egg", "easter eggs", "easter island"]
+    },
+    "pride": {
+      "phrases": ["lgbt", "lgbtq", "lgbtq+", "gay", "lesbian", "queer", "transgender", "drag queen", "drag queens", "coming out", "gay pride", "pride parade", "pride month"]
+    },
+    "halloween": {
+      "phrases": ["halloween", "trick or treat", "trick or treating", "trick or treaters"]
+    },
+    "thanksgiving": {
+      "phrases": ["thanksgiving"]
+    },
+    "christmas": {
+      "phrases": ["christmas", "xmas", "santa claus", "holiday season"]
+    },
+    "lunarNewYear": {
+      "phrases": ["lunar new year", "chinese new year", "spring festival"]
+    },
+    "diwali": {
+      "phrases": ["diwali", "deepavali"]
+    }
+  }
+}

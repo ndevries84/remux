@@ -36,6 +36,7 @@ pub mod moonfin_notifications;
 pub mod moonfin_poster_badges;
 pub mod moonfin_poster_badges_api;
 pub mod moonfin_ratings;
+pub mod moonfin_seasonal;
 pub mod moonfin_server_settings;
 pub mod moonfin_settings;
 pub mod moonfin_settings_compat;
