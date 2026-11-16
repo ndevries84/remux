@@ -15,6 +15,7 @@ pub mod auth;
 pub mod image;
 pub mod iptv;
 pub mod media;
+pub mod minigame;
 pub mod settings;
 pub mod stream_group;
 pub mod task;

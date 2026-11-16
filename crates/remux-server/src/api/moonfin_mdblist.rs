@@ -768,8 +768,19 @@ const MAX_ADMIN_BODY_BYTES: usize = 16 * 1024;
 /// Outcome of asking MDBList about a key.
 #[derive(Debug, PartialEq)]
 pub(crate) enum KeyCheck {
-    Ok { limits: Value },
+    Ok { limits: Value, user: KeyUser },
     Failed(String),
+}
+
+/// Account details MDBList reports for a key (`GET /user`).
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct KeyUser {
+    pub username: Option<String>,
+    pub plan: Option<String>,
+    pub is_supporter: bool,
+    pub api_requests: Option<i64>,
+    pub api_requests_count: Option<i64>,
+    pub rate_limit_remaining: Option<i64>,
 }
 
 fn header_i64(resp: &reqwest::Response, name: &str) -> Option<i64> {
@@ -826,9 +837,10 @@ impl MdbListService {
                 status.as_u16()
             ));
         }
+        let header_remaining = header_i64(&resp, "x-ratelimit-remaining");
         let header_limits = json!({
             "limit": header_i64(&resp, "x-ratelimit-limit"),
-            "remaining": header_i64(&resp, "x-ratelimit-remaining"),
+            "remaining": header_remaining,
             "reset": header_i64(&resp, "x-ratelimit-reset"),
         });
         let body = resp
@@ -847,8 +859,33 @@ impl MdbListService {
                 limits.insert(dst.into(), v.clone());
             }
         }
+        let user = KeyUser {
+            username: body
+                .get("username")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            plan: body
+                .get("plan")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            is_supporter: body
+                .get("is_supporter")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            api_requests: body
+                .get("api_requests")
+                .and_then(Value::as_i64),
+            api_requests_count: body
+                .get("api_requests_count")
+                .and_then(Value::as_i64),
+            rate_limit_remaining: body
+                .get("rate_limit_remaining")
+                .and_then(Value::as_i64)
+                .or(header_remaining),
+        };
         KeyCheck::Ok {
             limits: Value::Object(limits),
+            user,
         }
     }
 
@@ -957,7 +994,7 @@ pub async fn moonfin_admin_mdblist_test(
         )
         .await
     {
-        KeyCheck::Ok { limits } => json!({ "ok": true, "limits": limits }),
+        KeyCheck::Ok { limits, .. } => json!({ "ok": true, "limits": limits }),
         KeyCheck::Failed(error) => json!({ "ok": false, "error": error }),
     };
     Json(body).into_response()
@@ -973,27 +1010,134 @@ pub async fn moonfin_admin_mdblist_clear_cache(
     if let Some(denied) = super::moonfin_admin::require_admin(&session) {
         return denied;
     }
-    let cleared = match sqlx::query("DELETE FROM mdblist_ratings_cache")
+    let cleared = match clear_cache(&state).await {
+        Ok(c) => c,
+        Err(e) => return super::moonfin_settings::internal_error(e),
+    };
+    Json(json!({
+        "clearedRatings": cleared.ratings,
+        "clearedFailures": cleared.failures,
+        "clearedRateLimits": cleared.rate_limits,
+    }))
+    .into_response()
+}
+
+/// What a cache clear dropped.
+struct Cleared {
+    ratings: u64,
+    failures: usize,
+    rate_limits: usize,
+}
+
+/// Empties the ratings cache and the in-memory failure/rate-limit state.
+async fn clear_cache(state: &AppState) -> Result<Cleared, sqlx::Error> {
+    let ratings = sqlx::query("DELETE FROM mdblist_ratings_cache")
         .execute(
             &state
                 .ctx
                 .db,
         )
-        .await
-    {
-        Ok(done) => done.rows_affected(),
-        Err(e) => return super::moonfin_settings::internal_error(e),
-    };
+        .await?
+        .rows_affected();
     let (titles, keys, gates) = state
         .ctx
         .mdblist
         .clear_memory();
-    Json(json!({
-        "clearedRatings": cleared,
-        "clearedFailures": titles + keys,
-        "clearedRateLimits": gates,
-    }))
-    .into_response()
+    Ok(Cleared {
+        ratings,
+        failures: titles + keys,
+        rate_limits: gates,
+    })
+}
+
+#[derive(Deserialize)]
+struct KeyInfoQuery {
+    key: Option<String>,
+}
+
+/// Moonbase's `GET /Moonfin/MdbList/KeyInfo[?key=]` (admin): the same key
+/// test as `/moonfin/admin/mdblist/test`, in Moonbase's response shape. Always
+/// `200 {success, error?, username?, plan?, isSupporter?, apiRequests?,
+/// apiRequestsCount?, rateLimitRemaining?}`; `403` for non-admins.
+#[get("/moonfin/mdblist/keyinfo")]
+pub async fn moonfin_mdblist_key_info(
+    State(state): State<AppState>,
+    session: AuthSession,
+    Query(q): Query<KeyInfoQuery>,
+) -> Response {
+    if let Some(denied) = super::moonfin_admin::require_admin(&session) {
+        return denied;
+    }
+    let candidate = q
+        .key
+        .map(|k| {
+            k.trim()
+                .to_string()
+        })
+        .filter(|k| !k.is_empty());
+    let key = match candidate {
+        Some(k) => k,
+        None => match super::moonfin_server_settings::effective(&state)
+            .await
+            .mdblist_key
+        {
+            Some((k, _)) => k,
+            None => {
+                return Json(json!({
+                    "success": false,
+                    "error": "No MDBList API key configured.",
+                }))
+                .into_response();
+            }
+        },
+    };
+    let body = match state
+        .ctx
+        .mdblist
+        .check_key(
+            &state
+                .ctx
+                .config,
+            &key,
+        )
+        .await
+    {
+        KeyCheck::Ok { user, .. }
+            if user
+                .username
+                .as_deref()
+                .is_none_or(str::is_empty) =>
+        {
+            json!({ "success": false, "error": "Unexpected response from MDBList." })
+        }
+        KeyCheck::Ok { user, .. } => json!({
+            "success": true,
+            "username": user.username,
+            "plan": user.plan,
+            "isSupporter": user.is_supporter,
+            "apiRequests": user.api_requests,
+            "apiRequestsCount": user.api_requests_count,
+            "rateLimitRemaining": user.rate_limit_remaining,
+        }),
+        KeyCheck::Failed(error) => json!({ "success": false, "error": error }),
+    };
+    Json(body).into_response()
+}
+
+/// Moonbase's `POST /Moonfin/MdbList/ClearCache` (admin): same clear as
+/// `/moonfin/admin/mdblist/clear-cache`, answering `{success, removed}`.
+#[post("/moonfin/mdblist/clearcache")]
+pub async fn moonfin_mdblist_clear_cache(
+    State(state): State<AppState>,
+    session: AuthSession,
+) -> Response {
+    if let Some(denied) = super::moonfin_admin::require_admin(&session) {
+        return denied;
+    }
+    match clear_cache(&state).await {
+        Ok(c) => Json(json!({ "success": true, "removed": c.ratings })).into_response(),
+        Err(e) => super::moonfin_settings::internal_error(e),
+    }
 }
 
 #[cfg(test)]
@@ -1701,6 +1845,148 @@ mod tests {
             .await;
         ok.assert_hits(2);
         fail.assert_hits(2);
+    }
+
+    fn admin_get(h: &Harness, token: &str, path: &str) -> axum_test::TestRequest {
+        h.server
+            .get(path)
+            .add_header(
+                header::AUTHORIZATION,
+                http::HeaderValue::from_str(&auth_header_with_token(token)).unwrap(),
+            )
+    }
+
+    #[tokio::test]
+    async fn moonbase_key_info_uses_moonbase_shape() {
+        let mock = MockServer::start();
+        let m = mock.mock(|when, then| {
+            when.method(GET)
+                .path("/user")
+                .query_param("apikey", KEY);
+            then.status(200).json_body(json!({
+                "username": "nate", "plan": "supporter", "is_supporter": true,
+                "api_requests": 1000, "api_requests_count": 10, "rate_limit_remaining": 990,
+                "email": "x@y.z"
+            }));
+        });
+        let h = harness(Some(KEY), mock.base_url()).await;
+        // Server key.
+        let resp = admin_get(&h, &h.token, "/Moonfin/MdbList/KeyInfo").await;
+        resp.assert_status_ok();
+        assert!(
+            !resp
+                .text()
+                .contains("x@y.z")
+        );
+        assert_eq!(
+            resp.json::<Value>(),
+            json!({
+                "success": true, "username": "nate", "plan": "supporter",
+                "isSupporter": true, "apiRequests": 1000, "apiRequestsCount": 10,
+                "rateLimitRemaining": 990
+            })
+        );
+        // A candidate key in the query wins.
+        let other = mock.mock(|when, then| {
+            when.method(GET)
+                .path("/user")
+                .query_param("apikey", BAD);
+            then.status(403);
+        });
+        let body =
+            admin_get(&h, &h.token, &format!("/Moonfin/MdbList/KeyInfo?key={BAD}"))
+                .await
+                .json::<Value>();
+        assert_eq!(body["success"], false);
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains("rejected")
+        );
+        other.assert_hits(1);
+        m.assert_hits(1);
+    }
+
+    #[tokio::test]
+    async fn moonbase_key_info_without_key_or_username() {
+        let h = harness(None, "http://127.0.0.1:1".into()).await;
+        let body = admin_get(&h, &h.token, "/Moonfin/MdbList/KeyInfo")
+            .await
+            .json::<Value>();
+        assert_eq!(
+            body,
+            json!({ "success": false, "error": "No MDBList API key configured." })
+        );
+
+        let mock = MockServer::start();
+        mock.mock(|when, then| {
+            when.method(GET)
+                .path("/user");
+            then.status(200)
+                .json_body(json!({ "plan": "free" }));
+        });
+        let h = harness(Some(KEY), mock.base_url()).await;
+        let body = admin_get(&h, &h.token, "/Moonfin/MdbList/KeyInfo")
+            .await
+            .json::<Value>();
+        assert_eq!(
+            body,
+            json!({ "success": false, "error": "Unexpected response from MDBList." })
+        );
+    }
+
+    #[tokio::test]
+    async fn moonbase_clear_cache_reports_removed() {
+        let mock = MockServer::start();
+        mock.mock(|when, then| {
+            when.method(GET)
+                .path("/tmdb/movie/603");
+            then.status(200)
+                .json_body(upstream_body());
+        });
+        let h = harness(Some(KEY), mock.base_url()).await;
+        h.seed_movies(&[603])
+            .await;
+        h.json(URL_603)
+            .await;
+        let resp = admin_post(&h, &h.token, "/Moonfin/MdbList/ClearCache").await;
+        resp.assert_status_ok();
+        assert_eq!(
+            resp.json::<Value>(),
+            json!({ "success": true, "removed": 1 })
+        );
+        let again = admin_post(&h, &h.token, "/Moonfin/MdbList/ClearCache").await;
+        assert_eq!(
+            again.json::<Value>(),
+            json!({ "success": true, "removed": 0 })
+        );
+    }
+
+    #[tokio::test]
+    async fn moonbase_mdblist_aliases_need_an_admin() {
+        let h = harness(Some(KEY), "http://127.0.0.1:1".into()).await;
+        let other = h
+            .second_user()
+            .await;
+        let resp = admin_get(&h, &other, "/Moonfin/MdbList/KeyInfo").await;
+        assert_eq!(resp.status_code(), 403);
+        let resp = admin_post(&h, &other, "/Moonfin/MdbList/ClearCache").await;
+        assert_eq!(resp.status_code(), 403);
+        assert_eq!(
+            h.server
+                .get("/Moonfin/MdbList/KeyInfo")
+                .await
+                .status_code(),
+            401
+        );
+        assert_eq!(
+            h.server
+                .post("/Moonfin/MdbList/ClearCache")
+                .await
+                .status_code(),
+            401
+        );
     }
 
     #[tokio::test]
