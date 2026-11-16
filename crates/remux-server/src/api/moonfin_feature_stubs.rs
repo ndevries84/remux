@@ -1,5 +1,5 @@
-//! Feature-off stubs for Moonbase features remux does not implement: poster
-//! badges, anime markers, server-side PIN and watch parties.
+//! Feature-off stubs for Moonbase features remux does not implement: anime
+//! markers, server-side PIN and watch parties.
 //!
 //! Each route answers what Moonbase answers when the feature is off or
 //! unconfigured, so the client stops asking instead of retrying a 404 (which
@@ -18,21 +18,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::auth::AuthSession;
 
-/// Moonbase's `PosterBadgeMatcher.Version` for no rules and default
-/// `PosterBadgeDefaults` (FNV-1a over the default look), which is what a
-/// server with poster badges unconfigured reports.
-const POSTER_BADGES_EMPTY_VERSION: &str = "9fe99efaf6d4c4c5";
-
 /// Query accepted (and ignored) by the stubs; unknown params are fine.
 #[derive(Debug, Default, Deserialize)]
 struct IgnoredQuery {}
-
-#[derive(Debug, Serialize, PartialEq, Eq)]
-struct PosterBadges {
-    enabled: bool,
-    version: &'static str,
-    items: BTreeMap<String, String>,
-}
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 struct AnimeItemMarkers {
@@ -62,22 +50,6 @@ struct WatchPartyConfig {
     everyone_control_allowed: bool,
     max_members: u32,
     version: u32,
-}
-
-/// Feature-off stub for Moonbase parity (avoids 404 retry storms). Poster
-/// badges are never configured, so no viewer has rules: Moonbase answers
-/// `enabled: false` with the empty-rules version and no items.
-#[get("/moonfin/posterbadges/items")]
-pub async fn moonfin_poster_badges_items(
-    _session: AuthSession,
-    Query(_q): Query<IgnoredQuery>,
-) -> Response {
-    Json(PosterBadges {
-        enabled: false,
-        version: POSTER_BADGES_EMPTY_VERSION,
-        items: BTreeMap::new(),
-    })
-    .into_response()
 }
 
 /// Feature-off stub for Moonbase parity (avoids 404 retry storms). Moonbase
@@ -153,15 +125,6 @@ mod tests {
             .await;
         resp.assert_status_ok();
         resp.json::<Value>()
-    }
-
-    #[tokio::test]
-    async fn poster_badges_are_off() {
-        let body = ok_json("/Moonfin/PosterBadges/Items?ids=&profile=tv").await;
-        assert_eq!(
-            body,
-            json!({ "enabled": false, "version": "9fe99efaf6d4c4c5", "items": {} })
-        );
     }
 
     #[tokio::test]

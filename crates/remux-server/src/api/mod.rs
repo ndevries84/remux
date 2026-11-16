@@ -31,6 +31,8 @@ pub mod moonfin_mdblist;
 pub mod moonfin_minigames;
 pub mod moonfin_misc;
 pub mod moonfin_notifications;
+pub mod moonfin_poster_badges;
+pub mod moonfin_poster_badges_api;
 pub mod moonfin_ratings;
 pub mod moonfin_server_settings;
 pub mod moonfin_settings;
