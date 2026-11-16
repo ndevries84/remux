@@ -2401,6 +2401,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ping_tmdb_flags_all_follow_the_server_key() {
+        const FLAGS: [&str; 5] = [
+            "tmdbAvailable",
+            "tmdbThumbsSupported",
+            "tmdbPersonLinksSupported",
+            "tmdbReviewsSupported",
+            "tmdbDetailsSupported",
+        ];
+        let without = Harness::new().await;
+        let body = without
+            .get(&without.token, "/Moonfin/Ping")
+            .await
+            .json::<Value>();
+        for flag in FLAGS {
+            assert_eq!(body[flag], false, "{flag} without a key");
+        }
+        let mock = MockServer::start();
+        let with = configured(&mock).await;
+        let body = with
+            .get(&with.token, "/Moonfin/Ping")
+            .await
+            .json::<Value>();
+        for flag in FLAGS {
+            assert_eq!(body[flag], true, "{flag} with a key");
+        }
+        // A blank key is no key.
+        let blank =
+            Harness::new_with(|c| c.tmdb_api_key = Some(Secret::new("  "))).await;
+        let body = blank
+            .get(&blank.token, "/Moonfin/Ping")
+            .await
+            .json::<Value>();
+        assert_eq!(body["tmdbThumbsSupported"], false);
+    }
+
+    #[tokio::test]
     async fn the_users_own_key_wins_and_a_bearer_token_goes_in_a_header() {
         let mock = MockServer::start();
         let m = mock.mock(|when, then| {

@@ -604,7 +604,8 @@ pub async fn moonfin_ping(
 
 /// The `Ping` payload: which optional Moonfin features this server offers.
 /// `mdblist_available` / `tmdb_available` are whether a server-wide MDBList /
-/// TMDB key exists (as in Moonbase, a user's own key does not count).
+/// TMDB key exists (as in Moonbase, a user's own key does not count). The
+/// TMDB capability flags follow `tmdb_available`, see below.
 pub(crate) fn ping_body(mdblist_available: bool, tmdb_available: bool) -> Value {
     json!({
         "installed": true,
@@ -615,10 +616,15 @@ pub(crate) fn ping_body(mdblist_available: bool, tmdb_available: bool) -> Value 
         "seerrUrl": null,
         "mdblistAvailable": mdblist_available,
         "tmdbAvailable": tmdb_available,
-        "tmdbThumbsSupported": true,
-        "tmdbPersonLinksSupported": true,
-        "tmdbReviewsSupported": true,
-        "tmdbDetailsSupported": true,
+        // Deliberate deviation from Moonbase, which reports these four as
+        // always true: without a key `Thumb`, `Details` and `StudioImage`
+        // answer a bare 404, and a client that trusts the flag would request
+        // one per title and trip CrowdSec's 404-burst bans. So they follow
+        // `tmdbAvailable`.
+        "tmdbThumbsSupported": tmdb_available,
+        "tmdbPersonLinksSupported": tmdb_available,
+        "tmdbReviewsSupported": tmdb_available,
+        "tmdbDetailsSupported": tmdb_available,
         "messagesSupported": false,
         "recommendationsSupported": true,
     })
@@ -1274,10 +1280,10 @@ mod tests {
                 "seerrUrl": null,
                 "mdblistAvailable": false,
                 "tmdbAvailable": false,
-                "tmdbThumbsSupported": true,
-                "tmdbPersonLinksSupported": true,
-                "tmdbReviewsSupported": true,
-                "tmdbDetailsSupported": true,
+                "tmdbThumbsSupported": false,
+                "tmdbPersonLinksSupported": false,
+                "tmdbReviewsSupported": false,
+                "tmdbDetailsSupported": false,
                 "messagesSupported": false,
                 "recommendationsSupported": true,
             })
