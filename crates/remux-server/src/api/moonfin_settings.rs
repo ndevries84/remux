@@ -51,7 +51,7 @@ pub(crate) const MAX_PROFILE_BYTES: usize = MAX_SAVE_BYTES;
 /// few hundred settings, so this is generous headroom, not a working limit.
 pub(crate) const MAX_PROFILE_KEYS: usize = 2000;
 /// Longest `clientId` stored in `updated_by`; longer values are truncated.
-const MAX_CLIENT_ID_CHARS: usize = 128;
+pub(crate) const MAX_CLIENT_ID_CHARS: usize = 128;
 /// SSE heartbeat; the client treats 75 s of silence as a dead stream.
 const HEARTBEAT: Duration = Duration::from_secs(30);
 
@@ -159,14 +159,16 @@ impl SettingsHub {
     }
 
     /// Sends `event` to every user with an open stream.
-    pub(crate) fn notify_all(&self, event: StreamEvent) {
-        for tx in self
-            .inner
+    /// Returns how many open streams received it.
+    pub(crate) fn notify_all(&self, event: StreamEvent) -> usize {
+        self.inner
             .streams
             .iter()
-        {
-            let _ = tx.send(event);
-        }
+            .map(|tx| {
+                tx.send(event)
+                    .unwrap_or(0)
+            })
+            .sum()
     }
 
     /// Serializes writers of Moonfin settings (user profiles and defaults).
@@ -703,7 +705,7 @@ pub async fn moonfin_settings_get(
     let user = session
         .user
         .id;
-    let stored = match load_profiles(
+    match settings_envelope(
         &state
             .ctx
             .db,
@@ -711,18 +713,32 @@ pub async fn moonfin_settings_get(
     )
     .await
     {
-        Ok(s) => s,
-        Err(e) => return internal_error(e),
-    };
+        Ok(Some(envelope)) => Json(envelope).into_response(),
+        Ok(None) => settings_not_found(user),
+        Err(e) => internal_error(e),
+    }
+}
+
+/// The `404` a user with no stored settings gets.
+pub(crate) fn settings_not_found(user: Uuid) -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({
+            "Error": "No settings found for user",
+            "UserId": user.to_string(),
+        })),
+    )
+        .into_response()
+}
+
+/// A user's stored settings as the v2 envelope, or `None` when nothing is stored.
+pub(crate) async fn settings_envelope(
+    db: &SqlitePool,
+    user: Uuid,
+) -> Result<Option<Value>, sqlx::Error> {
+    let stored = load_profiles(db, user).await?;
     if stored.is_empty() {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({
-                "Error": "No settings found for user",
-                "UserId": user.to_string(),
-            })),
-        )
-            .into_response();
+        return Ok(None);
     }
     let latest = stored
         .values()
@@ -738,7 +754,7 @@ pub async fn moonfin_settings_get(
             envelope[name] = Value::Object(profile.clone());
         }
     }
-    Json(envelope).into_response()
+    Ok(Some(envelope))
 }
 
 // ---------------------------------------------------------------------------
@@ -746,7 +762,7 @@ pub async fn moonfin_settings_get(
 // ---------------------------------------------------------------------------
 
 /// Case-insensitive top-level key lookup (ASP.NET binding is case-insensitive).
-fn field<'a>(body: &'a Map<String, Value>, name: &str) -> Option<&'a Value> {
+pub(crate) fn field<'a>(body: &'a Map<String, Value>, name: &str) -> Option<&'a Value> {
     body.iter()
         .find(|(k, _)| k.eq_ignore_ascii_case(name))
         .map(|(_, v)| v)

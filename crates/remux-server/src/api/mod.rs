@@ -34,6 +34,7 @@ pub mod moonfin_notifications;
 pub mod moonfin_ratings;
 pub mod moonfin_server_settings;
 pub mod moonfin_settings;
+pub mod moonfin_settings_compat;
 pub mod moonfin_similar;
 #[cfg(test)]
 pub(crate) mod moonfin_test_support;
