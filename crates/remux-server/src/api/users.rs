@@ -2332,9 +2332,15 @@ pub async fn store_default_avatar(data_dir: &std::path::Path, user_id: &Uuid) {
         .await;
     match result {
         Ok(mut file) => {
-            if let Err(e) =
-                tokio::io::AsyncWriteExt::write_all(&mut file, DEFAULT_AVATAR).await
-            {
+            // `tokio::fs::File` hands writes to the blocking pool and may
+            // still have one in flight when dropped, so a reader could see a
+            // truncated avatar. `flush` waits for completion.
+            let written = async {
+                tokio::io::AsyncWriteExt::write_all(&mut file, DEFAULT_AVATAR).await?;
+                tokio::io::AsyncWriteExt::flush(&mut file).await
+            }
+            .await;
+            if let Err(e) = written {
                 tracing::warn!(
                     "failed to write default avatar for new user {user_id}: {e}"
                 );
