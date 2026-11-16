@@ -21,7 +21,7 @@ use anyhow;
 use axum_anyhow::ApiResult as Result;
 use remux_sdks::remux::IntroOptions;
 
-fn request_local_address(headers: &HeaderMap, fallback_port: u16) -> String {
+pub(crate) fn request_local_address(headers: &HeaderMap, fallback_port: u16) -> String {
     let scheme = headers
         .get("x-forwarded-proto")
         .and_then(|value| {
