@@ -601,6 +601,13 @@
       ]
     },
     {
+      "key": "showPosterLabels",
+      "label": "Poster Labels",
+      "group": "Appearance",
+      "section": "Display",
+      "type": "bool"
+    },
+    {
       "key": "seasonalSurprise",
       "label": "Seasonal Effects",
       "group": "Appearance",
@@ -1173,6 +1180,14 @@
         }
       ],
       "help": "Sort Recently Released Series home rows by series, latest season, or latest episode air date. Toggle the switches for these home row categories to make them available in the home sections page by default."
+    },
+    {
+      "key": "hideWatchedInRecentRows",
+      "label": "Hide Watched in Recent Rows",
+      "group": "Home Screen",
+      "section": "Row Options",
+      "type": "bool",
+      "help": "Hide watched content from Recently Added and Recently Released home rows."
     },
     {
       "key": "displayAudioRows",
@@ -2195,6 +2210,44 @@
       "help": "Show closed captions on YouTube trailers when available."
     },
     {
+      "key": "mediaBarNewReleaseBanner",
+      "label": "New Release Banner",
+      "group": "Home Screen",
+      "section": "Media Bar",
+      "type": "bool",
+      "help": "Flag series in the media bar with a new season or new episodes that aired recently."
+    },
+    {
+      "key": "mediaBarNewReleaseDays",
+      "label": "New Release Window",
+      "group": "Home Screen",
+      "section": "Media Bar",
+      "type": "enum",
+      "options": [
+        {
+          "value": 7,
+          "label": "7 days"
+        },
+        {
+          "value": 14,
+          "label": "14 days"
+        },
+        {
+          "value": 30,
+          "label": "30 days"
+        },
+        {
+          "value": 60,
+          "label": "60 days"
+        },
+        {
+          "value": 90,
+          "label": "90 days"
+        }
+      ],
+      "help": "How long after an episode airs it still counts as new, for the banner and the New Seasons & Episodes source."
+    },
+    {
       "key": "mediaBarMdblistEnabled",
       "label": "Media Bar MDBList Ratings",
       "group": "Home Screen",
@@ -2450,6 +2503,20 @@
       "type": "bool"
     },
     {
+      "key": "hideHomeUnwatchedCount",
+      "label": "Hide Unwatched Counts on Home",
+      "group": "Home Screen",
+      "section": "Per-Row Image Types",
+      "type": "bool"
+    },
+    {
+      "key": "hideHomeWatchProgress",
+      "label": "Hide Watch Progress on Home",
+      "group": "Home Screen",
+      "section": "Per-Row Image Types",
+      "type": "bool"
+    },
+    {
       "key": "episodePreviewEnabled",
       "label": "Media Preview",
       "group": "Home Screen",
@@ -2589,6 +2656,14 @@
       "section": "External Sources",
       "type": "bool",
       "help": "A Home row of holiday movies from the library, with Seerr suggestions when the user is signed in to Seerr. Suggestions and the parental filtering of outside titles need the server-wide TMDB API key."
+    },
+    {
+      "key": "seasonalRowAllYear",
+      "label": "Seasonal Row All Year",
+      "group": "Home Screen",
+      "section": "External Sources",
+      "type": "bool",
+      "help": "Show the row outside the holiday dates too, a different ticked holiday each day. A holiday that's in season still comes first."
     },
     {
       "key": "seasonalRowCountry",
@@ -2772,6 +2847,14 @@
       "group": "Libraries",
       "section": "Libraries",
       "type": "bool"
+    },
+    {
+      "key": "bookFoldersAsSeries",
+      "label": "Treat Book Folders as Series",
+      "group": "Libraries",
+      "section": "Libraries",
+      "type": "bool",
+      "help": "By default, Moonfin uses book items' metadata to determine series information. Enabling this will use the folders the books sit in as series instead. Check your book library's folder structure and metadata before setting this."
     },
     {
       "key": "libraryStyle",
@@ -3673,6 +3756,70 @@
           "label": "30 seconds"
         }
       ]
+    },
+    {
+      "key": "controlsHideDelay",
+      "label": "Hide Controls After",
+      "group": "Playback",
+      "section": "Player",
+      "type": "enum",
+      "options": [
+        {
+          "value": 1000,
+          "label": "1 second"
+        },
+        {
+          "value": 3000,
+          "label": "3 seconds"
+        },
+        {
+          "value": 5000,
+          "label": "5 seconds"
+        }
+      ],
+      "help": "How long the player controls stay on screen after the last button press, tap or mouse move."
+    },
+    {
+      "key": "hdrControlsDimming",
+      "label": "Dim Controls in HDR",
+      "group": "Playback",
+      "section": "Player",
+      "type": "enum",
+      "options": [
+        {
+          "value": 0,
+          "label": "Off"
+        },
+        {
+          "value": 10,
+          "label": "10%"
+        },
+        {
+          "value": 20,
+          "label": "20%"
+        },
+        {
+          "value": 30,
+          "label": "30%"
+        },
+        {
+          "value": 40,
+          "label": "40%"
+        },
+        {
+          "value": 50,
+          "label": "50%"
+        },
+        {
+          "value": 60,
+          "label": "60%"
+        },
+        {
+          "value": 70,
+          "label": "70%"
+        }
+      ],
+      "help": "How much the player controls dim while HDR video plays, since white looks far brighter next to it."
     },
     {
       "key": "fallbackAudioLanguage",
@@ -5624,6 +5771,246 @@
       "label": "Seerr Rows Sort Order",
       "group": "Home Screen",
       "reason": "These rows are not served by Remux"
+    },
+    {
+      "key": "showCalendarButton",
+      "label": "Show Calendar Button",
+      "group": "Appearance",
+      "reason": "Calendar is backed by Seerr, which Remux does not implement"
+    },
+    {
+      "key": "calendarStyle",
+      "label": "Calendar Style",
+      "group": "Integrations",
+      "reason": "Calendar is backed by Seerr, which Remux does not implement"
+    },
+    {
+      "key": "calendarWeekStart",
+      "label": "Week Starts On",
+      "group": "Integrations",
+      "reason": "Calendar is backed by Seerr, which Remux does not implement"
+    },
+    {
+      "key": "calendarScope",
+      "label": "What the Calendar Shows",
+      "group": "Integrations",
+      "reason": "Calendar is backed by Seerr, which Remux does not implement"
+    },
+    {
+      "key": "calendarShowEpisodes",
+      "label": "Show Episodes",
+      "group": "Integrations",
+      "reason": "Calendar is backed by Seerr, which Remux does not implement"
+    },
+    {
+      "key": "calendarShowMovies",
+      "label": "Show Movies",
+      "group": "Integrations",
+      "reason": "Calendar is backed by Seerr, which Remux does not implement"
+    },
+    {
+      "key": "calendarLibraryIds",
+      "label": "Calendar Libraries",
+      "group": "Integrations",
+      "reason": "Calendar is backed by Seerr, which Remux does not implement"
+    },
+    {
+      "key": "calendarIncludeUnmonitored",
+      "label": "Include Unmonitored",
+      "group": "Integrations",
+      "reason": "Calendar is backed by Seerr, which Remux does not implement"
+    },
+    {
+      "key": "calendarShowSpecials",
+      "label": "Show Specials",
+      "group": "Integrations",
+      "reason": "Calendar is backed by Seerr, which Remux does not implement"
+    },
+    {
+      "key": "calendarShowBadges",
+      "label": "Show Badges",
+      "group": "Integrations",
+      "reason": "Calendar is backed by Seerr, which Remux does not implement"
+    },
+    {
+      "key": "calendarColorBy",
+      "label": "Color By",
+      "group": "Integrations",
+      "reason": "Calendar is backed by Seerr, which Remux does not implement"
+    },
+    {
+      "key": "calendarImageType",
+      "label": "Calendar Image Type",
+      "group": "Integrations",
+      "reason": "Calendar is backed by Seerr, which Remux does not implement"
+    },
+    {
+      "key": "calendarSpoilerSafe",
+      "label": "Spoiler Safe",
+      "group": "Integrations",
+      "reason": "Calendar is backed by Seerr, which Remux does not implement"
+    },
+    {
+      "key": "calendarSelectAction",
+      "label": "When a Title Is Picked",
+      "group": "Integrations",
+      "reason": "Calendar is backed by Seerr, which Remux does not implement"
+    },
+    {
+      "key": "calendarRequestButton",
+      "label": "Show Request Button",
+      "group": "Integrations",
+      "reason": "Calendar is backed by Seerr, which Remux does not implement"
+    },
+    {
+      "key": "calendarReminders",
+      "label": "Show Remind Me Button",
+      "group": "Integrations",
+      "reason": "Calendar is backed by Seerr, which Remux does not implement"
+    },
+    {
+      "key": "calendarRowSeeAll",
+      "label": "See All on Upcoming Rows",
+      "group": "Integrations",
+      "reason": "Calendar is backed by Seerr, which Remux does not implement"
+    },
+    {
+      "key": "showNextAirDate",
+      "label": "Show Next Air Date",
+      "group": "Integrations",
+      "reason": "Calendar is backed by Seerr, which Remux does not implement"
+    },
+    {
+      "key": "radarrCalendarHideDownloaded",
+      "label": "Radarr: Hide Movies Already on the Server",
+      "group": "Home Screen",
+      "reason": "Radarr/Sonarr calendars are not implemented in Remux"
+    },
+    {
+      "key": "sonarrCalendarHideDownloaded",
+      "label": "Sonarr: Hide Episodes Already on the Server",
+      "group": "Home Screen",
+      "reason": "Radarr/Sonarr calendars are not implemented in Remux"
+    },
+    {
+      "key": "watchPartyService",
+      "label": "Start Parties With",
+      "group": "Playback",
+      "reason": "Watch parties and SyncPlay are not implemented in Remux"
+    },
+    {
+      "key": "watchPartyChatOverlay",
+      "label": "Show Chat Over the Video",
+      "group": "Playback",
+      "reason": "Watch parties and SyncPlay are not implemented in Remux"
+    },
+    {
+      "key": "watchPartyAlerts",
+      "label": "Party Alerts",
+      "group": "Playback",
+      "reason": "Watch parties and SyncPlay are not implemented in Remux"
+    },
+    {
+      "key": "seerrBadgeStyle",
+      "label": "Seerr Badge Style",
+      "group": "Integrations",
+      "reason": "Seerr integration is not implemented in Remux"
+    },
+    {
+      "key": "mdblistWatchingNowEnabled",
+      "label": "MDBList Watching Now Row",
+      "group": "Home Screen",
+      "reason": "The MDBList Watching Now row is not served by Remux"
+    },
+    {
+      "key": "autoDownloadEnabled",
+      "label": "Auto Download",
+      "group": "General",
+      "reason": "Client-only setting; Moonbase has no admin default control for it"
+    },
+    {
+      "key": "autoDownloadBackgroundRefresh",
+      "label": "Auto Download Background Refresh",
+      "group": "General",
+      "reason": "Client-only setting; Moonbase has no admin default control for it"
+    },
+    {
+      "key": "autoDownloadDeleteAfterHours",
+      "label": "Auto Download Delete After Hours",
+      "group": "General",
+      "reason": "Client-only setting; Moonbase has no admin default control for it"
+    },
+    {
+      "key": "autoDownloadKeepUnwatched",
+      "label": "Auto Download Keep Unwatched",
+      "group": "General",
+      "reason": "Client-only setting; Moonbase has no admin default control for it"
+    },
+    {
+      "key": "subtitlesFont",
+      "label": "Subtitle Font",
+      "group": "Playback",
+      "reason": "Client-only setting; Moonbase has no admin default control for it"
+    },
+    {
+      "key": "subtitlesShadow",
+      "label": "Subtitle Shadow",
+      "group": "Playback",
+      "reason": "Client-only setting; Moonbase has no admin default control for it"
+    },
+    {
+      "key": "subtitlesShadowBlur",
+      "label": "Subtitle Shadow Blur",
+      "group": "Playback",
+      "reason": "Client-only setting; Moonbase has no admin default control for it"
+    },
+    {
+      "key": "subtitlesShadowIntensity",
+      "label": "Subtitle Shadow Intensity",
+      "group": "Playback",
+      "reason": "Client-only setting; Moonbase has no admin default control for it"
+    },
+    {
+      "key": "subtitlesShadowOffset",
+      "label": "Subtitle Shadow Offset",
+      "group": "Playback",
+      "reason": "Client-only setting; Moonbase has no admin default control for it"
+    },
+    {
+      "key": "subtitlesStrokeWidth",
+      "label": "Subtitle Stroke Width",
+      "group": "Playback",
+      "reason": "Client-only setting; Moonbase has no admin default control for it"
+    },
+    {
+      "key": "sleepAfterIdle",
+      "label": "Sleep After Idle",
+      "group": "Appearance",
+      "reason": "Client-only setting; Moonbase has no admin default control for it"
+    },
+    {
+      "key": "screensaverDuringAudio",
+      "label": "Screensaver During Audio",
+      "group": "Appearance",
+      "reason": "Client-only setting; Moonbase has no admin default control for it"
+    },
+    {
+      "key": "dateFormat",
+      "label": "Date Format",
+      "group": "General",
+      "reason": "Client-only setting; Moonbase has no admin default control for it"
+    },
+    {
+      "key": "playlistsGroupByType",
+      "label": "Group Playlists by Type",
+      "group": "Libraries",
+      "reason": "Client-only setting; Moonbase has no admin default control for it"
+    },
+    {
+      "key": "detailButtonsMaxVisible",
+      "label": "Max Visible Detail Buttons",
+      "group": "Details Page",
+      "reason": "Client-only setting; Moonbase has no admin default control for it"
     }
   ]
 }
