@@ -27,6 +27,7 @@ pub mod moonfin_cores;
 pub mod moonfin_emulator;
 pub mod moonfin_feature_stubs;
 pub mod moonfin_games;
+pub mod moonfin_home_rows;
 pub mod moonfin_mdblist;
 pub mod moonfin_minigames;
 pub mod moonfin_misc;

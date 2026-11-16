@@ -81,7 +81,7 @@ pub(super) static LOGOS: LazyLock<Store> =
 
 /// Why an upstream call produced nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Failure {
+pub(crate) enum Failure {
     RateLimited,
     Status(u16),
     Other(String),
@@ -93,7 +93,7 @@ impl Failure {
     }
 
     /// Moonbase's wording for the `error` field.
-    pub(super) fn message(&self) -> String {
+    pub(crate) fn message(&self) -> String {
         match self {
             Failure::RateLimited => "TMDB rate limit reached. Try again later.".into(),
             Failure::Status(code) => format!("TMDB returned status {code}"),
@@ -128,7 +128,7 @@ fn build_url(
     Ok(url)
 }
 
-pub(super) async fn get_json(
+pub(crate) async fn get_json(
     config: &Config,
     key: &str,
     segments: &[&str],
@@ -176,7 +176,7 @@ fn cache_put<T: Send + Sync + 'static>(key: String, value: T, ttl: Duration) {
 
 /// The key to use for this user: their own synced `tmdbApiKey`, else the
 /// server-wide one.
-pub(super) async fn key_for(state: &AppState, user: Uuid) -> Option<String> {
+pub(crate) async fn key_for(state: &AppState, user: Uuid) -> Option<String> {
     let own = match resolved_profile(state, user, "global").await {
         Ok(profile) => profile
             .get("tmdbApiKey")

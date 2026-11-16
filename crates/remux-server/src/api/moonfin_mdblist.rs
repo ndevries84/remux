@@ -59,8 +59,9 @@ const MAX_RATE_LIMIT_GATE: Duration = Duration::from_secs(10 * 60);
 const MAX_RATE_LIMITED_KEYS: usize = 1024;
 const NOT_IN_LIBRARY_MESSAGE: &str = "No MDBList ratings available for this title.";
 
-const RATE_LIMIT_MESSAGE: &str = "MDBList rate limit reached. Try again later.";
-const NO_KEY_MESSAGE: &str = "No MDBList API key configured. Add your key in Moonfin Settings, or ask your server admin to set a server-wide key.";
+pub(crate) const RATE_LIMIT_MESSAGE: &str =
+    "MDBList rate limit reached. Try again later.";
+pub(crate) const NO_KEY_MESSAGE: &str = "No MDBList API key configured. Add your key in Moonfin Settings, or ask your server admin to set a server-wide key.";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -141,7 +142,7 @@ fn bad_request(message: &str) -> Response {
 }
 
 /// Device profile name; anything unknown reads the global settings.
-fn normalize_profile(raw: Option<&str>) -> &'static str {
+pub(crate) fn normalize_profile(raw: Option<&str>) -> &'static str {
     match raw
         .map(|p| {
             p.trim()
@@ -245,7 +246,7 @@ fn filter_and_order(all: &[Rating], selected: Option<&[String]>) -> Vec<Rating> 
     out
 }
 
-fn retry_after(resp: &reqwest::Response) -> Option<Duration> {
+pub(crate) fn retry_after(resp: &reqwest::Response) -> Option<Duration> {
     resp.headers()
         .get(reqwest::header::RETRY_AFTER)?
         .to_str()
@@ -328,6 +329,29 @@ enum Fetch {
 }
 
 impl MdbListService {
+    /// The shared no-redirect HTTP client (the API key travels in the query).
+    pub(crate) fn http(&self) -> &reqwest::Client {
+        &self
+            .inner
+            .client
+    }
+
+    /// Whether a 429 is still holding this key off the upstream API.
+    pub(crate) fn is_rate_limited(&self, api_key: &str) -> bool {
+        self.inner
+            .rate_limited
+            .get(&KeyId::of(api_key))
+            .is_some_and(|until| Instant::now() < *until)
+    }
+
+    /// Holds this key off the upstream API for `wait` (clamped like ratings).
+    pub(crate) fn rate_limit(&self, api_key: &str, wait: Duration) {
+        self.gate(
+            KeyId::of(api_key),
+            wait.clamp(Duration::from_secs(1), MAX_RATE_LIMIT_GATE),
+        );
+    }
+
     /// Unfiltered ratings for a title: cache, then upstream. `Err` carries
     /// the user-facing message (never containing the key).
     async fn ratings(
