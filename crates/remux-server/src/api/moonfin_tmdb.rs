@@ -28,7 +28,7 @@ use axum::{
 use chrono::{NaiveDate, Utc};
 use remux_macros::get;
 use remux_sdks::remux::AnyProviderIds;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::Row;
 use uuid::Uuid;
@@ -183,6 +183,98 @@ pub async fn moonfin_tmdb_next_episode(
         .into_response(),
         Ok(None) => none(),
         Err(e) => internal_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ProductionCompaniesQuery {
+    #[serde(rename = "tmdbId", alias = "tmdbid", alias = "TmdbId")]
+    tmdb_id: Option<String>,
+}
+
+/// Moonbase `StudioCompaniesResponse`.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+struct StudioCompaniesResponse {
+    success: bool,
+    error: Option<&'static str>,
+    companies: Vec<serde_json::Value>,
+}
+
+/// Feature-off stub for Moonbase parity (avoids 404 retry storms). Remux has no
+/// per-user TMDB key or studio cache, so this answers Moonbase's
+/// "not configured" branch: `200 {success:false, error, companies:[]}`. A
+/// missing `tmdbId` is `400 {"Error":...}` as in Moonbase.
+#[get("/moonfin/tmdb/productioncompanies")]
+pub async fn moonfin_tmdb_production_companies(
+    _session: AuthSession,
+    Query(q): Query<ProductionCompaniesQuery>,
+) -> Response {
+    if q.tmdb_id
+        .as_deref()
+        .is_none_or(|v| {
+            v.trim()
+                .is_empty()
+        })
+    {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "Missing required parameter: tmdbId",
+        );
+    }
+    Json(StudioCompaniesResponse {
+        success: false,
+        error: Some("No TMDB API key configured."),
+        companies: Vec::new(),
+    })
+    .into_response()
+}
+
+#[cfg(test)]
+mod production_companies_tests {
+    use crate::api::moonfin_test_support::Harness;
+    use http::StatusCode;
+    use serde_json::{Value, json};
+
+    #[tokio::test]
+    async fn requires_authentication() {
+        let h = Harness::new().await;
+        h.server
+            .get("/Moonfin/Tmdb/ProductionCompanies?tmdbId=1&type=movie")
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn not_configured_answer() {
+        let h = Harness::new().await;
+        let resp = h
+            .get(
+                &h.token,
+                "/Moonfin/Tmdb/ProductionCompanies?tmdbId=603&type=movie",
+            )
+            .await;
+        resp.assert_status_ok();
+        assert_eq!(
+            resp.json::<Value>(),
+            json!({
+                "success": false,
+                "error": "No TMDB API key configured.",
+                "companies": []
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_tmdb_id_is_400() {
+        let h = Harness::new().await;
+        let resp = h
+            .get(&h.token, "/Moonfin/Tmdb/ProductionCompanies?type=tv")
+            .await;
+        resp.assert_status(StatusCode::BAD_REQUEST);
+        assert_eq!(
+            resp.json::<Value>(),
+            json!({ "Error": "Missing required parameter: tmdbId" })
+        );
     }
 }
 
