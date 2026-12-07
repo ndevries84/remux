@@ -1,4 +1,4 @@
-// Origin: Moonfin plugin (Moonbase), Jellyfin/backend/EmulatorJS/moonfin-bridge.js @ c3288b7bb6388b64e191a8d9126c47a99f609707. GPL-3.0. Unmodified.
+// Origin: Moonfin plugin (Moonbase), shared/EmulatorJS/moonfin-bridge.js @ afb2e7356ebc6756d6fc730905ff0895c3c84ceb (3.1.1). GPL-3.0. Unmodified.
 // Moonfin's adapter for EmulatorJS. EmulatorJS remains the mapping and persistence authority.
 (function () {
   'use strict';
