@@ -2054,7 +2054,8 @@ mod tests {
             .iter()
             .find(|item| item["Name"] == name)
             .unwrap_or_else(|| panic!("{path}: no {name} in {body}"));
-        // Search hints carry the tag as `PrimaryImageTag`, with no ratio.
+        // The `PrimaryImageTag` fallback is lenient parsing only; no test here
+        // exercises search hints.
         let tag = item["ImageTags"]["Primary"]
             .as_str()
             .or_else(|| item["PrimaryImageTag"].as_str())
@@ -2080,8 +2081,8 @@ mod tests {
         let db = &guard
             .0
             .db;
-        // The seeded "Collections" library is what `/UserViews`, a boxset listing
-        // and a search all find.
+        // The seeded "Collections" library is what `/UserViews`, the per-user views
+        // route and a boxset item listing all find.
         let (_group, _child) = group_with_child(db, None).await;
         let (moonfin_user, moonfin) = login_as(&server, "Moonfin for tvOS").await;
         let (web_user, web) = login_as(&server, "Jellyfin Web").await;
