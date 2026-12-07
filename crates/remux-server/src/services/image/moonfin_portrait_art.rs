@@ -96,12 +96,24 @@ fn has_portrait_variant(primary: Option<&db::MediaImage>) -> bool {
 // Listings
 // ---------------------------------------------------------------------------
 
+/// [`reshape_listing`] for the client reporting `app_name`: the one call each
+/// DTO path makes. Any client but Moonfin is left untouched, without a query.
+pub async fn reshape_for_client(
+    app_name: &str,
+    items: &mut [BaseItemDto],
+    db: &sqlx::SqlitePool,
+) {
+    if prefers_portrait(app_name) {
+        reshape_listing(items, db).await;
+    }
+}
+
 /// Offer portrait art for the generated collection art in `items`: its
 /// Primary tag becomes the portrait-selecting tag and its aspect ratio 2:3.
 /// Anything else (uploaded art, art that is portrait already, a translated
 /// cover, items that are not collections) is left as it is. Call only for a
-/// client that [`prefers_portrait`].
-pub async fn reshape_listing(items: &mut [BaseItemDto], db: &sqlx::SqlitePool) {
+/// client that [`prefers_portrait`]; see [`reshape_for_client`].
+async fn reshape_listing(items: &mut [BaseItemDto], db: &sqlx::SqlitePool) {
     let candidates: Vec<Uuid> = items
         .iter()
         .filter(|item| {
@@ -2015,5 +2027,102 @@ mod tests {
             )
             .exists()
         );
+    }
+
+    /// The tile a collection gets from each endpoint Moonfin-Core 3.1.1 builds
+    /// collection and library tiles from: `(id, Primary tag, aspect ratio)`.
+    async fn tile(
+        server: &TestServer,
+        auth: &str,
+        path: &str,
+        query: &[(&str, &str)],
+        name: &str,
+    ) -> (Uuid, String, f64) {
+        let body: Value = server
+            .get(path)
+            .add_header(AUTHORIZATION, HeaderValue::from_str(auth).unwrap())
+            .add_query_params(query)
+            .await
+            .json();
+        let list = body
+            .get("Items")
+            .or_else(|| body.get("SearchHints"))
+            .unwrap_or(&body)
+            .as_array()
+            .unwrap_or_else(|| panic!("{path}: {body}"));
+        let item = list
+            .iter()
+            .find(|item| item["Name"] == name)
+            .unwrap_or_else(|| panic!("{path}: no {name} in {body}"));
+        // Search hints carry the tag as `PrimaryImageTag`, with no ratio.
+        let tag = item["ImageTags"]["Primary"]
+            .as_str()
+            .or_else(|| item["PrimaryImageTag"].as_str())
+            .unwrap()
+            .to_string();
+        let ratio = item["PrimaryImageAspectRatio"]
+            .as_f64()
+            .unwrap_or(f64::NAN);
+        (
+            item["Id"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap(),
+            tag,
+            ratio,
+        )
+    }
+
+    #[tokio::test]
+    async fn moonfin_gets_portrait_tiles_from_every_listing_it_renders_them_from() {
+        let (server, guard, _dir) = test_server().await;
+        let db = &guard
+            .0
+            .db;
+        // The seeded "Collections" library is what `/UserViews`, a boxset listing
+        // and a search all find.
+        let (_group, _child) = group_with_child(db, None).await;
+        let (moonfin_user, moonfin) = login_as(&server, "Moonfin for tvOS").await;
+        let (web_user, web) = login_as(&server, "Jellyfin Web").await;
+
+        let search = vec![("recursive", "true"), ("includeItemTypes", "BoxSet")];
+        let m_views = format!("/users/{moonfin_user}/views");
+        let w_views = format!("/users/{web_user}/views");
+        let cases: Vec<(String, String, &str, Vec<(&str, &str)>)> = vec![
+            (
+                "/userviews".into(),
+                "/userviews".into(),
+                "Collections",
+                vec![],
+            ),
+            (m_views, w_views, "Collections", vec![]),
+            ("/items".into(), "/items".into(), "Collections", search),
+        ];
+        for (moonfin_path, web_path, name, query) in &cases {
+            let (id, m_tag, m_ratio) =
+                tile(&server, &moonfin, moonfin_path, query, name).await;
+            assert!(m_tag.starts_with("portrait-"), "{moonfin_path}: {m_tag}");
+            if !m_ratio.is_nan() {
+                assert!(
+                    (m_ratio - 2.0 / 3.0).abs() < 0.001,
+                    "{moonfin_path}: {m_ratio}"
+                );
+            }
+            // A stock client sees what upstream lists: the stock tag, wide.
+            let (_, w_tag, w_ratio) = tile(&server, &web, web_path, query, name).await;
+            assert_eq!(m_tag, portrait_tag(&w_tag), "{web_path}");
+            assert!(!is_portrait_tag(&w_tag), "{web_path}");
+            if !w_ratio.is_nan() {
+                assert!(
+                    (w_ratio - 16.0 / 9.0).abs() < 0.001,
+                    "{web_path}: {w_ratio}"
+                );
+            }
+
+            // The tag is served as 600x900.
+            let (_, size) = get_image(&server, id, "primary", Some(&m_tag)).await;
+            assert_eq!(size, PORTRAIT, "{moonfin_path}");
+        }
     }
 }
