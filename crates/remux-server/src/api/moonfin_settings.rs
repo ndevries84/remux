@@ -1244,7 +1244,7 @@ mod tests {
             (false, true, true),
             (true, true, true),
         ] {
-            let body = ping_body(mdblist, tmdb);
+            let body = super::ping_body(mdblist, tmdb);
             assert_eq!(
                 body["discoverChartsSupported"],
                 json!(charts),

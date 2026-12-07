@@ -5,6 +5,9 @@
 //! * `GET /Moonfin/MdbList/Lists/{slug}/Items[?mediatype=movie|show]`
 //! * `GET /Moonfin/MdbList/WatchingNow[?profile=]`
 //! * `GET /Moonfin/CustomRows/Items?source=&type=&params=<json>[&language=][&refresh=]`
+//!   with the sources `mdblist`, `tmdb`, `tmdb_chart`, `tmdb_discover` (named
+//!   charts, see `moonfin_charts`) and `justwatch` (MDBList's JustWatch
+//!   streaming charts, `type` `movie` or `show`, `region` param).
 //!
 //! Wire shapes follow Moonbase 3.1.0 (`MdbListController`,
 //! `CustomRowController`): always `200 {success, error, ...}` for anything the
@@ -51,6 +54,7 @@ use crate::{
     AppState,
     api::{
         items::apply_user_policy,
+        moonfin_charts,
         moonfin_mdblist::{
             NO_KEY_MESSAGE, RATE_LIMIT_MESSAGE, normalize_profile, retry_after,
         },
@@ -383,7 +387,9 @@ fn parse_mdblist_items(
                 tvdb,
                 title: non_blank(raw.get("title")).unwrap_or_else(|| "Unknown".into()),
                 kind,
-                year: lenient_i64(raw.get("release_year")),
+                // A JustWatch chart row names its year `year`.
+                year: lenient_i64(raw.get("release_year"))
+                    .or_else(|| lenient_i64(raw.get("year"))),
                 rank: lenient_i64(raw.get("rank")),
                 poster: normalize_tmdb_image_path(non_blank(raw.get("poster"))),
                 backdrop: None,
@@ -440,6 +446,68 @@ fn chart_kind(path: &str) -> Kind {
     } else {
         Kind::Movie
     }
+}
+
+/// Titles of an MDBList JustWatch chart: rows under `results`, in chart
+/// order. A title MDBList could not match carries no ids and cannot become a
+/// card, so it is dropped. Every title takes the chart's `kind` and its place
+/// in the chart as rank.
+fn parse_justwatch_chart(body: &Value, kind: Kind) -> Vec<ExtItem> {
+    let rows = body
+        .get("results")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    parse_mdblist_items(rows, None, None)
+        .into_iter()
+        .filter(|i| {
+            i.tmdb
+                .is_some()
+                || i.imdb
+                    .is_some()
+        })
+        .enumerate()
+        .map(|(n, mut item)| {
+            item.kind = kind;
+            item.rank = Some(n as i64 + 1);
+            item
+        })
+        .collect()
+}
+
+/// Merges the results of several TMDB reads into one chart by popularity
+/// (stable, so equal popularity keeps read order), ranked from 1. Each read
+/// is `(results, what they hold when they do not say)`.
+fn merge_tmdb_charts(reads: &[(Vec<Value>, Kind)]) -> Vec<ExtItem> {
+    let mut all: Vec<(&Value, Kind)> = reads
+        .iter()
+        .flat_map(|(results, kind)| {
+            results
+                .iter()
+                .map(move |r| (r, *kind))
+        })
+        .collect();
+    if reads.len() > 1 {
+        all.sort_by(|a, b| {
+            let pop = |v: &Value| {
+                v.get("popularity")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0)
+            };
+            pop(b.0).total_cmp(&pop(a.0))
+        });
+    }
+    all.into_iter()
+        .enumerate()
+        .flat_map(|(n, (raw, kind))| {
+            parse_tmdb_results(std::slice::from_ref(raw), kind)
+                .into_iter()
+                .map(move |mut item| {
+                    item.rank = Some(n as i64 + 1);
+                    item
+                })
+        })
+        .collect()
 }
 
 /// Orders by rank (unranked last), keeps `max`.
@@ -1344,6 +1412,78 @@ async fn resolve_row(
             })
             .await
         }
+        "tmdb_discover" => {
+            let region = param("region");
+            let Some(paths) =
+                moonfin_charts::paths(kind, region, chrono::Utc::now().date_naive())
+            else {
+                return Err(RowError::Unsupported(format!(
+                    "Unsupported TMDB discover chart: {kind}"
+                )));
+            };
+            let key = tmdb_key(state, user).await?;
+            let cache_key = format!(
+                "row:tmdb_discover:{kind}:{}:{}:{}:{}",
+                moonfin_charts::region(region),
+                language.unwrap_or_default(),
+                config.tmdb_base_url,
+                fingerprint(&key)
+            );
+            cached(cache_key, ROWS_TTL, refresh, keep, async {
+                let mut reads = Vec::with_capacity(paths.len());
+                for path in &paths {
+                    let Some((segments, extra)) = split_chart_path(path) else {
+                        return Err(RowError::Failed(format!(
+                            "Invalid TMDB chart: {path}"
+                        )));
+                    };
+                    let segs: Vec<&str> = segments
+                        .iter()
+                        .map(String::as_str)
+                        .collect();
+                    let body = tmdb_get(state, &key, &segs, language, &extra).await?;
+                    let results = body
+                        .get("results")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    reads.push((results, chart_kind(path)));
+                }
+                Ok::<_, RowError>(merge_tmdb_charts(&reads))
+            })
+            .await
+        }
+        "justwatch" => {
+            let Some(chart) =
+                Kind::parse(kind).filter(|_| matches!(kind, "movie" | "show"))
+            else {
+                return Err(RowError::Unsupported(format!(
+                    "Unsupported JustWatch chart: {kind}"
+                )));
+            };
+            let key = mdblist_key(state, user, "global")
+                .await
+                .map_err(|_| RowError::Failed("Internal error".into()))?
+                .ok_or_else(|| RowError::Failed(MDBLIST_ROW_NO_KEY.into()))?;
+            let country = moonfin_charts::justwatch_country(param("region"));
+            let cache_key = format!(
+                "row:justwatch:{kind}:{country}:{}:{}",
+                config.mdblist_base_url,
+                fingerprint(&key)
+            );
+            cached(cache_key, ROWS_TTL, refresh, keep, async {
+                let body = mdblist_get(
+                    state,
+                    &key,
+                    &["justwatch", "streaming-charts", chart.mdblist()],
+                    &[("country", country), ("period", "daily"), ("x", "20")],
+                )
+                .await?;
+                Ok(parse_justwatch_chart(&body, chart))
+            })
+            .await
+            .map_err(RowError::Failed)
+        }
         "letterboxd" | "imdb" => Err(RowError::Failed(format!(
             "Custom row source '{source}' is not supported by this server."
         ))),
@@ -2102,6 +2242,280 @@ mod tests {
             .json::<Value>();
         assert_eq!(names(&body, "items"), vec!["Action Owned"]);
         mock.assert_hits(1);
+    }
+
+    #[tokio::test]
+    async fn tmdb_discover_service_chart_merges_movies_and_shows_by_popularity() {
+        let (mdb, tmdb) = (MockServer::start(), MockServer::start());
+        let movies = tmdb.mock(|when, then| {
+            when.method(GET)
+                .path("/discover/movie")
+                .query_param("with_watch_providers", "8")
+                .query_param("watch_region", "GB")
+                .query_param("with_watch_monetization_types", "flatrate")
+                .query_param("sort_by", "popularity.desc")
+                .query_param("api_key", TMDB_KEY)
+                .query_param("language", "fr");
+            then.status(200)
+                .json_body(json!({ "results": [
+                    { "id": 940001, "title": "Movie Mid", "popularity": 50.0,
+                      "release_date": "2024-01-01", "poster_path": "/m1.jpg" },
+                    { "id": 940002, "title": "Movie Low", "popularity": 10.0,
+                      "release_date": "2023-01-01" },
+                    { "id": 940009, "title": "Movie Unowned", "popularity": 99.0 }
+                ]}));
+        });
+        let shows = tmdb.mock(|when, then| {
+            when.method(GET)
+                .path("/discover/tv")
+                .query_param("with_watch_providers", "8")
+                .query_param("watch_region", "GB");
+            then.status(200)
+                .json_body(json!({ "results": [
+                    { "id": 940003, "name": "Show Top", "popularity": 80.0,
+                      "first_air_date": "2025-03-01", "backdrop_path": "/s1.jpg" }
+                ]}));
+        });
+        let h = harness(&mdb, &tmdb).await;
+        for (kind, title, id) in [
+            (db::MediaKind::Movie, "Movie Mid", 940001),
+            (db::MediaKind::Movie, "Movie Low", 940002),
+            (db::MediaKind::Series, "Show Top", 940003),
+        ] {
+            seed(&h, kind, title, id, None, Some(7)).await;
+        }
+        let uri = format!(
+            "{}&language=fr",
+            row_uri(
+                "tmdb_discover",
+                "provider_netflix",
+                json!({ "region": "gb" })
+            )
+        );
+        let body = h
+            .get(&h.token, &uri)
+            .await
+            .json::<Value>();
+        assert_eq!(body["success"], true, "{body}");
+        // Movies and shows are one chart, ordered by popularity, ranked
+        // across both reads; the unowned title keeps its rank slot.
+        assert_eq!(
+            names(&body, "items"),
+            vec!["Show Top", "Movie Mid", "Movie Low"]
+        );
+        let items = body["items"]
+            .as_array()
+            .unwrap();
+        assert_eq!(items[0]["type"], "Series");
+        assert_eq!(items[0]["rank"], 2);
+        assert_eq!(items[0]["productionYear"], 2025);
+        assert_eq!(items[0]["backdropUrl"], "/s1.jpg");
+        assert_eq!(items[1]["type"], "Movie");
+        assert_eq!(items[1]["rank"], 3);
+        assert_eq!(items[1]["posterUrl"], "/m1.jpg");
+        assert_eq!(items[2]["rank"], 4);
+        // A second request is served from the cache.
+        h.get(&h.token, &uri)
+            .await;
+        movies.assert_hits(1);
+        shows.assert_hits(1);
+    }
+
+    #[tokio::test]
+    async fn tmdb_discover_fixed_chart_ignores_the_region() {
+        let (mdb, tmdb) = (MockServer::start(), MockServer::start());
+        let mock = tmdb.mock(|when, then| {
+            when.method(GET)
+                .path("/discover/tv")
+                .query_param("with_original_language", "ja")
+                .query_param("with_genres", "16")
+                .query_param("sort_by", "popularity.desc");
+            then.status(200).json_body(json!({ "results": [
+                { "id": 940101, "name": "Anime One", "first_air_date": "2022-04-01" }
+            ]}));
+        });
+        let h = harness(&mdb, &tmdb).await;
+        seed(&h, db::MediaKind::Series, "Anime One", 940101, None, None).await;
+        let body = h
+            .get(&h.token, &row_uri("tmdb_discover", "anime", json!({})))
+            .await
+            .json::<Value>();
+        assert_eq!(body["success"], true, "{body}");
+        assert_eq!(names(&body, "items"), vec!["Anime One"]);
+        assert_eq!(body["items"][0]["type"], "Series");
+        mock.assert_hits(1);
+    }
+
+    #[tokio::test]
+    async fn tmdb_discover_unknown_chart_is_400_and_no_key_is_soft() {
+        let (mdb, tmdb) = (MockServer::start(), MockServer::start());
+        let h = harness(&mdb, &tmdb).await;
+        h.get(
+            &h.token,
+            &row_uri("tmdb_discover", "no_such_chart", json!({})),
+        )
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+        let (m, t) = (mdb.base_url(), tmdb.base_url());
+        let bare = Harness::new_with(move |c| {
+            c.mdblist_base_url = m;
+            c.tmdb_base_url = t;
+        })
+        .await;
+        let body = bare
+            .get(&bare.token, &row_uri("tmdb_discover", "anime", json!({})))
+            .await
+            .json::<Value>();
+        assert_eq!(body["success"], false);
+        assert_eq!(body["error"], TMDB_ROW_NO_KEY);
+    }
+
+    #[tokio::test]
+    async fn justwatch_row_reads_the_regional_chart_through_mdblist() {
+        let (mdb, tmdb) = (MockServer::start(), MockServer::start());
+        let mock = mdb.mock(|when, then| {
+            when.method(GET)
+                .path("/justwatch/streaming-charts/show")
+                .query_param("apikey", KEY)
+                .query_param("country", "GB")
+                .query_param("period", "daily")
+                .query_param("x", "20");
+            then.status(200)
+                .json_body(justwatch_chart());
+        });
+        let h = harness(&mdb, &tmdb).await;
+        let owned =
+            seed(&h, db::MediaKind::Series, "The Body", 950001, None, None).await;
+        seed(&h, db::MediaKind::Series, "VisionQuest", 950003, None, None).await;
+        let uri = row_uri("justwatch", "show", json!({ "region": "uk" }));
+        let body = h
+            .get(&h.token, &uri)
+            .await
+            .json::<Value>();
+        assert_eq!(body["success"], true, "{body}");
+        assert_eq!(names(&body, "items"), vec!["The Body", "VisionQuest"]);
+        let first = &body["items"][0];
+        assert_eq!(first["type"], "Series");
+        assert_eq!(first["productionYear"], 2026);
+        assert_eq!(first["rank"], 1);
+        assert_eq!(first["providerIds"]["Tmdb"], "950001");
+        assert_eq!(first["providerIds"]["Imdb"], "tt9500001");
+        assert_eq!(first["remux"]["itemId"], owned);
+        // The unmatched title held rank 2 in MDBList's list but is dropped
+        // before ranking, so VisionQuest is second.
+        assert_eq!(body["items"][1]["rank"], 2);
+        h.get(&h.token, &uri)
+            .await;
+        mock.assert_hits(1);
+    }
+
+    #[tokio::test]
+    async fn justwatch_row_refuses_other_types_and_needs_a_key() {
+        let (mdb, tmdb) = (MockServer::start(), MockServer::start());
+        let h = harness(&mdb, &tmdb).await;
+        h.get(&h.token, &row_uri("justwatch", "list", json!({})))
+            .await
+            .assert_status(StatusCode::BAD_REQUEST);
+        let (m, t) = (mdb.base_url(), tmdb.base_url());
+        let bare = Harness::new_with(move |c| {
+            c.mdblist_base_url = m;
+            c.tmdb_base_url = t;
+        })
+        .await;
+        let body = bare
+            .get(&bare.token, &row_uri("justwatch", "movie", json!({})))
+            .await
+            .json::<Value>();
+        assert_eq!(body["success"], false);
+        assert_eq!(body["error"], MDBLIST_ROW_NO_KEY);
+    }
+
+    fn justwatch_chart() -> Value {
+        json!({ "media_type": "show", "count": 3, "results": [
+          { "rank": 1, "title": "The Body", "year": 2026, "mediatype": "show", "matched": true,
+            "ids": { "imdb": "tt9500001", "tmdb": 950001, "tvdb": 5 } },
+          { "rank": 2, "title": "Nobody Knows", "year": 2025, "mediatype": "show",
+            "matched": false, "ids": {} },
+          { "rank": 3, "title": "VisionQuest", "year": 2026, "mediatype": "show",
+            "matched": true, "ids": { "tmdb": 950003 } } ] })
+    }
+
+    #[test]
+    fn justwatch_chart_keeps_matched_titles_in_order_with_their_years() {
+        let items = parse_justwatch_chart(&justwatch_chart(), Kind::Show);
+        assert_eq!(
+            items
+                .iter()
+                .map(|i| i
+                    .title
+                    .as_str())
+                .collect::<Vec<_>>(),
+            vec!["The Body", "VisionQuest"]
+        );
+        assert!(
+            items
+                .iter()
+                .all(|i| i.kind == Kind::Show)
+        );
+        assert_eq!(
+            items
+                .iter()
+                .map(|i| i.year)
+                .collect::<Vec<_>>(),
+            vec![Some(2026), Some(2026)]
+        );
+        assert_eq!(
+            items
+                .iter()
+                .map(|i| i.rank)
+                .collect::<Vec<_>>(),
+            vec![Some(1), Some(2)]
+        );
+        assert_eq!(items[0].tvdb, Some(5));
+        assert_eq!(items[1].tmdb, Some(950003));
+        // Any other shape is an empty chart, not an error.
+        assert!(
+            parse_justwatch_chart(&json!({ "results": "x" }), Kind::Movie).is_empty()
+        );
+        assert!(parse_justwatch_chart(&json!([]), Kind::Movie).is_empty());
+    }
+
+    #[test]
+    fn merged_charts_order_by_popularity_and_keep_read_order_on_ties() {
+        let movies = vec![
+            json!({ "id": 1, "title": "A", "popularity": 5.0 }),
+            json!({ "id": 2, "title": "B" }),
+        ];
+        let shows = vec![
+            json!({ "id": 3, "name": "C", "popularity": 5.0 }),
+            json!({ "id": 4, "name": "D", "popularity": 9.0, "media_type": "movie" }),
+        ];
+        let merged =
+            merge_tmdb_charts(&[(movies.clone(), Kind::Movie), (shows, Kind::Show)]);
+        let order: Vec<_> = merged
+            .iter()
+            .map(|i| {
+                (
+                    i.title
+                        .as_str(),
+                    i.kind,
+                    i.rank,
+                )
+            })
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                ("D", Kind::Movie, Some(1)),
+                ("A", Kind::Movie, Some(2)),
+                ("C", Kind::Show, Some(3)),
+                ("B", Kind::Movie, Some(4)),
+            ]
+        );
+        // A single read keeps the order TMDB gave it.
+        let single = merge_tmdb_charts(&[(movies, Kind::Movie)]);
+        assert_eq!(single[0].title, "A");
+        assert_eq!(single[1].rank, Some(2));
     }
 
     #[tokio::test]
