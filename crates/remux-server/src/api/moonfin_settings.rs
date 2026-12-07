@@ -625,8 +625,16 @@ pub(crate) fn ping_body(mdblist_available: bool, tmdb_available: bool) -> Value 
         "tmdbPersonLinksSupported": tmdb_available,
         "tmdbReviewsSupported": tmdb_available,
         "tmdbDetailsSupported": tmdb_available,
+        // Moonbase announces this when its custom-rows endpoint serves the
+        // `justwatch` and `tmdb_discover` sources. Remux serves them too, but
+        // a chart needs an MDBList key (justwatch) or a TMDB key
+        // (tmdb_discover), so it is only offered when one exists.
+        "discoverChartsSupported": mdblist_available || tmdb_available,
         "messagesSupported": false,
         "recommendationsSupported": true,
+        // Remux has no push channel. Moonfin clients read a missing value as
+        // true, so it must be stated.
+        "pushSupported": false,
     })
 }
 
@@ -1228,6 +1236,37 @@ mod tests {
     // Ping (spec P1-P4)
     // ------------------------------------------------------------------
 
+    #[test]
+    fn ping_charts_need_a_key_and_push_is_always_off() {
+        for (mdblist, tmdb, charts) in [
+            (false, false, false),
+            (true, false, true),
+            (false, true, true),
+            (true, true, true),
+        ] {
+            let body = ping_body(mdblist, tmdb);
+            assert_eq!(
+                body["discoverChartsSupported"],
+                json!(charts),
+                "mdblist={mdblist} tmdb={tmdb}"
+            );
+            // Clients read a missing value as true, so it must be present.
+            assert_eq!(body["pushSupported"], json!(false));
+            for absent in [
+                "smartSearchEnabled",
+                "calendarAvailable",
+                "arrQueueAvailable",
+                "socketRelay",
+            ] {
+                assert!(
+                    body.get(absent)
+                        .is_none(),
+                    "{absent} must stay absent"
+                );
+            }
+        }
+    }
+
     #[tokio::test]
     async fn ping_requires_authentication() {
         let h = harness().await;
@@ -1281,8 +1320,10 @@ mod tests {
                 "tmdbPersonLinksSupported": false,
                 "tmdbReviewsSupported": false,
                 "tmdbDetailsSupported": false,
+                "discoverChartsSupported": false,
                 "messagesSupported": false,
                 "recommendationsSupported": true,
+                "pushSupported": false,
             })
         );
     }
