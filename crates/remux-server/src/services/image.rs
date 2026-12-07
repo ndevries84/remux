@@ -7,6 +7,8 @@ use imageproc::drawing::draw_text_mut;
 use uuid::Uuid;
 
 use super::duotone_cover;
+
+pub mod moonfin_portrait_art;
 use crate::{
     api::image::detect_content_type,
     db,
