@@ -79,6 +79,23 @@ struct GameSummaryDto {
     file_name: String,
 }
 
+/// A game in the Recently Added / Recently Released home rows: the summary
+/// plus `dateAdded` and optional `year` / `overview` (Moonbase's
+/// `RecentGame`). `boxart` is Moonbase's artwork-catalog descriptor; Remux has
+/// no artwork catalog (art is served by the thumb route), so it is never sent
+/// and the client falls back to the thumb route.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecentGameDto {
+    #[serde(flatten)]
+    summary: GameSummaryDto,
+    date_added: chrono::DateTime<chrono::Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    year: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    overview: Option<String>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BiosDto {
@@ -273,6 +290,159 @@ pub async fn games_list(
         .map(GameSummaryDto::from)
         .collect();
     Json(list).into_response()
+}
+
+/// Row size when the client sends no `limit`, and the most it may ask for.
+const RECENT_DEFAULT_LIMIT: i32 = 16;
+const RECENT_MAX_LIMIT: i32 = 100;
+/// How many metadata lookups run at once while sorting by release year.
+const RECENT_META_CONCURRENCY: usize = 16;
+
+#[query]
+pub struct RecentQuery {
+    #[serde(default)]
+    pub sort: Option<String>,
+    #[serde(default)]
+    pub limit: Option<i32>,
+}
+
+/// When a ROM arrived: copies and unzipped sets often keep the original
+/// modified time, so the later of creation and modification time counts
+/// (Moonbase's `FileDateAdded`). Unreadable files sort last.
+fn file_date_added(path: &FsPath) -> chrono::DateTime<chrono::Utc> {
+    let unknown = chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(
+        chrono::NaiveDate::from_ymd_opt(1, 1, 1)
+            .and_then(|d| d.and_hms_opt(0, 0, 0))
+            .expect("0001-01-01 is a valid date"),
+        chrono::Utc,
+    );
+    let Ok(meta) = std::fs::metadata(path) else {
+        return unknown;
+    };
+    [
+        meta.created()
+            .ok(),
+        meta.modified()
+            .ok(),
+    ]
+    .into_iter()
+    .flatten()
+    .max()
+    .map_or(unknown, chrono::DateTime::from)
+}
+
+/// A library's newest games for the home screen: by date added, or with
+/// `sort=released` by release year (games without one are left out).
+/// Mirrors Moonbase's `GET /Moonfin/Games/{lib}/Recent`; like the other games
+/// routes an unknown or disabled library yields an empty list.
+#[get("/moonfin/games/{lib}/recent")]
+pub async fn games_recent(
+    State(state): State<AppState>,
+    _session: AuthSession,
+    Path(lib): Path<String>,
+    Query(q): Query<RecentQuery>,
+) -> Response {
+    let Some(snap) = snapshot_for(&state, &lib).await else {
+        return Json(Vec::<RecentGameDto>::new()).into_response();
+    };
+    let by_release = q
+        .sort
+        .as_deref()
+        .is_some_and(|s| s.eq_ignore_ascii_case("released"));
+    let limit = q
+        .limit
+        .unwrap_or(RECENT_DEFAULT_LIMIT)
+        .clamp(1, RECENT_MAX_LIMIT) as usize;
+
+    let mut games: Vec<RecentGameDto> = snap
+        .games
+        .iter()
+        .map(|g| RecentGameDto {
+            summary: GameSummaryDto::from(g),
+            date_added: file_date_added(&g.path),
+            year: None,
+            overview: None,
+        })
+        .collect();
+    let by_id: HashMap<&str, &Game> = snap
+        .games
+        .iter()
+        .map(|g| (g.id.as_str(), g))
+        .collect();
+
+    // The year sorts the whole list for Recently Released; otherwise only the
+    // games that make the row are looked up.
+    if by_release {
+        fill_recent_meta(&state, &by_id, &mut games).await;
+        games.retain(|g| {
+            g.year
+                .is_some()
+        });
+        games.sort_by(|a, b| {
+            b.year
+                .cmp(&a.year)
+                .then(
+                    b.date_added
+                        .cmp(&a.date_added),
+                )
+        });
+    } else {
+        games.sort_by(|a, b| {
+            b.date_added
+                .cmp(&a.date_added)
+        });
+    }
+    games.truncate(limit);
+    if !by_release {
+        fill_recent_meta(&state, &by_id, &mut games).await;
+    }
+    Json(games).into_response()
+}
+
+/// Fills `year` and `overview` from the metadata service, a few at a time.
+async fn fill_recent_meta(
+    state: &AppState,
+    by_id: &HashMap<&str, &Game>,
+    games: &mut [RecentGameDto],
+) {
+    let cfg = &state
+        .ctx
+        .config;
+    let meta_svc = &state
+        .ctx
+        .game_meta;
+    for chunk in games.chunks_mut(RECENT_META_CONCURRENCY) {
+        let mut lookups = Vec::with_capacity(chunk.len());
+        for dto in chunk.iter() {
+            let game = by_id
+                .get(
+                    dto.summary
+                        .id
+                        .as_str(),
+                )
+                .copied();
+            lookups.push(async move {
+                match game {
+                    Some(g) => Some(
+                        meta_svc
+                            .get(cfg, g)
+                            .await,
+                    ),
+                    None => None,
+                }
+            });
+        }
+        let metas = futures_util::future::join_all(lookups).await;
+        for (dto, meta) in chunk
+            .iter_mut()
+            .zip(metas)
+        {
+            if let Some(meta) = meta {
+                dto.year = meta.year;
+                dto.overview = meta.overview;
+            }
+        }
+    }
 }
 
 /// Player backends a user may force for a game. Only EmulatorJS exists here.
@@ -4035,5 +4205,208 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(rows, 0);
+    }
+
+    // ---- recent (home rows) -----------------------------------------------
+
+    /// Sets a ROM's modified time to `secs` after the epoch. The test values
+    /// lie in the future, past any file's creation time, so they are what
+    /// `dateAdded` reports (it takes the later of the two).
+    fn set_mtime(path: &std::path::Path, secs: u64) {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+            .unwrap();
+    }
+
+    const T_2096: u64 = 4_000_000_000; // 2096-10-02T07:06:40Z
+
+    async fn recent(h: &Harness, query: &str) -> Value {
+        let resp = h
+            .server
+            .get(&format!("/Moonfin/Games/{}/Recent{query}", h.lib))
+            .add_header(header::AUTHORIZATION, h.auth())
+            .await;
+        resp.assert_status_ok();
+        resp.json::<Value>()
+    }
+
+    fn titles(list: &Value) -> Vec<&str> {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|g| {
+                g["title"]
+                    .as_str()
+                    .unwrap()
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn recent_requires_auth() {
+        let h = harness(true).await;
+        h.server
+            .get(&format!("/Moonfin/Games/{}/Recent", h.lib))
+            .await
+            .assert_status(http::StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn recent_is_empty_for_an_unknown_library_or_when_disabled() {
+        let h = harness(true).await;
+        let resp = h
+            .server
+            .get(&format!(
+                "/Moonfin/Games/{}/Recent",
+                Uuid::new_v4().simple()
+            ))
+            .add_header(header::AUTHORIZATION, h.auth())
+            .await;
+        resp.assert_status_ok();
+        assert_eq!(resp.json::<Value>(), json!([]));
+
+        let off = harness(false).await;
+        assert_eq!(recent(&off, "").await, json!([]));
+    }
+
+    #[tokio::test]
+    async fn recent_added_is_newest_first_with_the_documented_shape() {
+        let h = harness(true).await;
+        let nes = nes_dir(&h);
+        set_mtime(&nes.join("Super Mario (U).nes"), T_2096);
+        set_mtime(&nes.join("Zelda.nes"), T_2096 + 100);
+        set_mtime(
+            &h._roms
+                .path()
+                .join("PlayStation/Crash/crash.7z"),
+            T_2096 - 100,
+        );
+
+        let list = recent(&h, "?sort=added").await;
+        assert_eq!(titles(&list), ["Zelda", "Super Mario (U)", "Crash"]);
+        // No metadata is enabled: year, overview and boxart are omitted, not
+        // null, and the rest is the list summary plus dateAdded.
+        let zelda_id = id_of(&list, "Zelda");
+        assert_eq!(
+            list[0],
+            json!({
+                "id": zelda_id,
+                "title": "Zelda",
+                "system": "NES",
+                "core": "nes",
+                "fileName": "Zelda.nes",
+                "dateAdded": "2096-10-02T07:08:20Z",
+            })
+        );
+        assert_eq!(list[1]["dateAdded"], "2096-10-02T07:06:40Z");
+        // The default sort is by date added.
+        assert_eq!(recent(&h, "").await, list);
+        // The summary matches what the games list reports.
+        let games = get_json(&h, &format!("/Moonfin/Games/{}/Games", h.lib)).await;
+        assert_eq!(list[0]["id"], id_of(&games, "Zelda"));
+    }
+
+    #[tokio::test]
+    async fn recent_limit_defaults_clamps_and_applies() {
+        let h = harness(true).await;
+        let nes = nes_dir(&h);
+        set_mtime(&nes.join("Super Mario (U).nes"), T_2096);
+        set_mtime(&nes.join("Zelda.nes"), T_2096 + 100);
+
+        // Fewer games than the default of 16: all of them.
+        assert_eq!(
+            recent(&h, "")
+                .await
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        let one = recent(&h, "?limit=1").await;
+        assert_eq!(titles(&one), ["Zelda"]);
+        let two = recent(&h, "?limit=2").await;
+        assert_eq!(titles(&two), ["Zelda", "Super Mario (U)"]);
+        // A non-positive limit is clamped up to 1; a huge one down to 100.
+        assert_eq!(titles(&recent(&h, "?limit=0").await), ["Zelda"]);
+        assert_eq!(titles(&recent(&h, "?limit=-5").await), ["Zelda"]);
+        assert_eq!(
+            recent(&h, "?limit=100000")
+                .await
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        // The query names are case-insensitive like Jellyfin's.
+        assert_eq!(titles(&recent(&h, "?Limit=1&Sort=Added").await), ["Zelda"]);
+    }
+
+    #[tokio::test]
+    async fn recent_released_sorts_by_year_and_drops_undated_games() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir
+            .path()
+            .join("Metadata.zip");
+        std::fs::write(
+            &zip,
+            lb_zip(&[
+                mario_lb(),
+                lb_game(
+                    NES,
+                    "Zelda",
+                    "<Overview>Hyrule.</Overview>\
+                     <ReleaseDate>1986-02-21T00:00:00-07:00</ReleaseDate>",
+                ),
+            ]),
+        )
+        .unwrap();
+        let h = lb_harness(
+            "http://127.0.0.1:9".to_string(),
+            zip.to_string_lossy()
+                .into_owned(),
+            |c| c.games_metadata_enabled = false,
+        )
+        .await;
+        // Mario was added last, Zelda is the later release: the year decides.
+        set_mtime(&nes_dir(&h).join("Super Mario (U).nes"), T_2096 + 100);
+        set_mtime(&nes_dir(&h).join("Zelda.nes"), T_2096);
+
+        // The LaunchBox index builds in the background.
+        let mut list = Value::Null;
+        for _ in 0..200 {
+            list = recent(&h, "?sort=released").await;
+            if list
+                .as_array()
+                .unwrap()
+                .len()
+                == 2
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        // Crash has no year and is left out.
+        assert_eq!(titles(&list), ["Zelda", "Super Mario (U)"]);
+        assert_eq!(list[0]["year"], 1986);
+        assert_eq!(list[0]["overview"], "Hyrule.");
+        assert_eq!(list[1]["year"], 1985);
+        assert_eq!(list[0]["dateAdded"], "2096-10-02T07:06:40Z");
+        assert!(
+            list[0]
+                .get("boxart")
+                .is_none()
+        );
+
+        // Case-insensitive sort, and the limit applies after sorting.
+        let one = recent(&h, "?SORT=RELEASED&limit=1").await;
+        assert_eq!(titles(&one), ["Zelda"]);
+        // Sorted by date added, the same games come back in the other order,
+        // now with every game and the year/overview filled in for the row.
+        let added = recent(&h, "?sort=added").await;
+        assert_eq!(titles(&added)[..2], ["Super Mario (U)", "Zelda"]);
+        assert_eq!(added[0]["year"], 1985);
     }
 }
