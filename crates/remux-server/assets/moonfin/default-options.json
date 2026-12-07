@@ -3,7 +3,7 @@
     "project": "Moonfin Plugin (Moonbase)",
     "license": "GPL-3.0",
     "repository": "https://github.com/Moonfin-Client/Plugin",
-    "commit": "7ccfd6bc9d043c34eb2b00efcf8fb68679e354ee",
+    "commit": "afb2e7356ebc6756d6fc730905ff0895c3c84ceb",
     "files": [
       "Jellyfin/backend/Pages/configPage.html",
       "Jellyfin/backend/Models/MoonfinSettingsProfile.cs"
@@ -2248,6 +2248,70 @@
       "help": "How long after an episode airs it still counts as new, for the banner and the New Seasons & Episodes source."
     },
     {
+      "key": "mediaBarNewReleaseKinds",
+      "label": "New Release Labels",
+      "group": "Home Screen",
+      "section": "Media Bar",
+      "type": "enum",
+      "options": [
+        {
+          "value": "newSeries,newSeason,newEpisodes,newMovie",
+          "label": "Series and movies"
+        },
+        {
+          "value": "newSeries,newSeason,newEpisodes",
+          "label": "Series only"
+        },
+        {
+          "value": "newMovie",
+          "label": "Movies only"
+        }
+      ],
+      "help": "Which titles get a label: new series, new seasons and new episodes, new movies."
+    },
+    {
+      "key": "mediaBarNewMovieDays",
+      "label": "New Movie Window",
+      "group": "Home Screen",
+      "section": "Media Bar",
+      "type": "enum",
+      "options": [
+        {
+          "value": 30,
+          "label": "30 days"
+        },
+        {
+          "value": 60,
+          "label": "60 days"
+        },
+        {
+          "value": 90,
+          "label": "90 days"
+        },
+        {
+          "value": 120,
+          "label": "120 days"
+        },
+        {
+          "value": 180,
+          "label": "180 days"
+        },
+        {
+          "value": 365,
+          "label": "365 days"
+        }
+      ],
+      "help": "How long after its release a movie stays new. Cinema releases reach servers months later, so this is longer than the series window."
+    },
+    {
+      "key": "mediaBarNewMovieDetail",
+      "label": "New Movie Tagline",
+      "group": "Home Screen",
+      "section": "Media Bar",
+      "type": "bool",
+      "help": "Under the New Movie label, show the movie's tagline in the server's metadata language. With none, the label stays on its own."
+    },
+    {
       "key": "mediaBarMdblistEnabled",
       "label": "Media Bar MDBList Ratings",
       "group": "Home Screen",
@@ -2712,6 +2776,14 @@
       ]
     },
     {
+      "key": "mdblistWatchingNowEnabled",
+      "label": "MDBList Watching Now Row",
+      "group": "Home Screen",
+      "section": "Rows",
+      "type": "bool",
+      "help": "Show the MDBList Watching Now row on the home screen."
+    },
+    {
       "key": "homeRowOrder",
       "label": "Home Row Order",
       "group": "Home Screen",
@@ -2849,6 +2921,14 @@
       "type": "bool"
     },
     {
+      "key": "mergeLibrariesByType",
+      "label": "Merge Movie and TV Show Libraries",
+      "group": "Libraries",
+      "section": "Libraries",
+      "type": "bool",
+      "help": "With multi-server libraries on, shows one Movies library and one TV Shows library for every server. A title that several servers hold is listed once."
+    },
+    {
       "key": "bookFoldersAsSeries",
       "label": "Treat Book Folders as Series",
       "group": "Libraries",
@@ -2953,6 +3033,20 @@
     {
       "key": "hideBackdropsInLibraries",
       "label": "Hide Backdrops in Libraries",
+      "group": "Libraries",
+      "section": "Library Pages",
+      "type": "bool"
+    },
+    {
+      "key": "hideLibraryWatchProgress",
+      "label": "Hide Watch Progress in Libraries",
+      "group": "Libraries",
+      "section": "Library Pages",
+      "type": "bool"
+    },
+    {
+      "key": "hideLibraryUnwatchedCount",
+      "label": "Hide Unwatched Counts in Libraries",
       "group": "Libraries",
       "section": "Library Pages",
       "type": "bool"
@@ -5915,12 +6009,6 @@
       "label": "Seerr Badge Style",
       "group": "Integrations",
       "reason": "Seerr integration is not implemented in Remux"
-    },
-    {
-      "key": "mdblistWatchingNowEnabled",
-      "label": "MDBList Watching Now Row",
-      "group": "Home Screen",
-      "reason": "The MDBList Watching Now row is not served by Remux"
     },
     {
       "key": "autoDownloadEnabled",
