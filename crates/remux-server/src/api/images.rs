@@ -358,6 +358,28 @@ async fn items_images_inner(
                 },
             };
 
+            // Moonfin clients ask for the portrait render by tag.
+            let served_from_row =
+                match crate::services::image::moonfin_portrait_art::serve(
+                    &state
+                        .ctx
+                        .config
+                        .data_dir,
+                    &media,
+                    kind,
+                    q.tag
+                        .as_deref(),
+                    &state
+                        .ctx
+                        .db,
+                )
+                .await
+                .context_not_found("no backdrop available for library")?
+                {
+                    Some(portrait) => Some(portrait),
+                    None => served_from_row,
+                };
+
             if let Some(t) = served_from_row {
                 t
             } else if kind == ImageKind::Thumb

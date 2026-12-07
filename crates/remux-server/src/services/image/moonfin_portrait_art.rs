@@ -1170,7 +1170,12 @@ async fn with_borrowed_posters(
 
 #[cfg(test)]
 mod tests {
+    use axum_test::TestServer;
+    use http::header::{AUTHORIZATION, HeaderValue};
+    use serde_json::{Value, json};
+
     use super::*;
+    use crate::integration_test::TestGuard;
 
     // --- Client and tag recognition ---------------------------------------
 
@@ -1663,5 +1668,352 @@ mod tests {
             own
         );
         assert!(child_collections_filter(&smart).is_none());
+    }
+
+    // --- Listings and image requests ------------------------------------------
+
+    const LANDSCAPE: (u32, u32) = (960, 540);
+    const PORTRAIT: (u32, u32) = (600, 900);
+
+    async fn test_server() -> (TestServer, TestGuard, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let (server, guard) =
+            crate::integration_test::new_test_server_with_config(crate::Config {
+                database_url: Some("sqlite::memory:".into()),
+                data_dir: dir
+                    .path()
+                    .to_path_buf(),
+                torrent_http_port: None,
+                torrent_peer_port: None,
+                disable_dht: true,
+                disable_startup_tasks: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        (server, guard, dir)
+    }
+
+    /// Log in as the seeded user from a client reporting `client`, returning
+    /// `(user_id, Authorization header value)`.
+    async fn login_as(server: &TestServer, client: &str) -> (String, String) {
+        let device_id = format!("dev-{}", client.replace(' ', "-"));
+        let base = format!(
+            "MediaBrowser Client=\"{client}\", Device=\"Test\", DeviceId=\"{device_id}\", Version=\"1.0.0\""
+        );
+        let body: Value = server
+            .post("/users/authenticatebyname")
+            .add_header(AUTHORIZATION, HeaderValue::from_str(&base).unwrap())
+            .json(&json!({ "Username": "test", "Pw": "test" }))
+            .await
+            .json();
+        let token = body["AccessToken"]
+            .as_str()
+            .unwrap();
+        let user_id = body["User"]["Id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        (user_id, format!("{base}, Token=\"{token}\""))
+    }
+
+    async fn insert_collection(
+        db: &sqlx::SqlitePool,
+        title: &str,
+        group: bool,
+        config: Option<CollectionImageConfig>,
+    ) -> db::Media {
+        let now = chrono::Utc::now().naive_utc();
+        let mut collection = db::Media {
+            title: title.to_string(),
+            kind: db::MediaKind::Collection,
+            collection_kind: Some(if group {
+                db::CollectionKind::Manual
+            } else {
+                db::CollectionKind::Smart
+            }),
+            collection_media_kind: Some(if group {
+                db::CollectionMediaKind::Collection
+            } else {
+                db::CollectionMediaKind::Series
+            }),
+            collection_image_config: config,
+            created_at: now,
+            updated_at: now,
+            ..Default::default()
+        };
+        collection
+            .save(db)
+            .await
+            .unwrap();
+        collection
+    }
+
+    /// A group container with one child collection (the child is what
+    /// `/items?parentId=` lists, like a BoxSet inside a library).
+    async fn group_with_child(
+        db: &sqlx::SqlitePool,
+        child_config: Option<CollectionImageConfig>,
+    ) -> (db::Media, db::Media) {
+        let group = insert_collection(db, "Streaming", true, None).await;
+        let child = insert_collection(db, "Netflix", false, child_config).await;
+        db::Media::set_parent_id(db, &[child.id], Some(group.id))
+            .await
+            .unwrap();
+        (group, child)
+    }
+
+    /// The listed child's `(Primary tag, Thumb tag, PrimaryImageAspectRatio)`.
+    async fn list_child(
+        server: &TestServer,
+        user_id: &str,
+        auth: &str,
+        group: Uuid,
+    ) -> (String, String, f64) {
+        let body: Value = server
+            .get(&format!("/users/{user_id}/items"))
+            .add_header(AUTHORIZATION, HeaderValue::from_str(auth).unwrap())
+            .add_query_param("parentId", group.to_string())
+            .await
+            .json();
+        let item = &body["Items"][0];
+        (
+            item["ImageTags"]["Primary"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+            item["ImageTags"]["Thumb"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+            item["PrimaryImageAspectRatio"]
+                .as_f64()
+                .unwrap(),
+        )
+    }
+
+    /// `GET /items/{id}/images/{kind}[?tag=]` -> `(content type, decoded size)`.
+    async fn get_image(
+        server: &TestServer,
+        id: Uuid,
+        kind: &str,
+        tag: Option<&str>,
+    ) -> (String, (u32, u32)) {
+        let mut request = server.get(&format!("/items/{id}/images/{kind}"));
+        if let Some(tag) = tag {
+            request = request.add_query_param("tag", tag);
+        }
+        let response = request.await;
+        let content_type = response
+            .header("content-type")
+            .to_str()
+            .unwrap()
+            .to_string();
+        let img = image::load_from_memory(&response.as_bytes()).unwrap();
+        (content_type, (img.width(), img.height()))
+    }
+
+    #[tokio::test]
+    async fn generated_collection_art_is_portrait_only_for_moonfin() {
+        let (server, guard, _dir) = test_server().await;
+        let db = &guard
+            .0
+            .db;
+        let (group, child) = group_with_child(db, None).await;
+        let (moonfin_user, moonfin) = login_as(&server, "Moonfin for Android").await;
+        let (web_user, web) = login_as(&server, "Jellyfin Web").await;
+        let (swift_user, swift) = login_as(&server, "Swiftfin iOS").await;
+
+        // --- Before anything has been generated (no media_images row yet) ---
+        let (m_primary, m_thumb, m_ratio) =
+            list_child(&server, &moonfin_user, &moonfin, group.id).await;
+        assert!(m_primary.starts_with("portrait-"), "{m_primary}");
+        assert!((m_ratio - 2.0 / 3.0).abs() < 0.001, "{m_ratio}");
+        assert!(!m_thumb.starts_with("portrait-"));
+
+        let mut stock = Vec::new();
+        for (user, auth) in [(&web_user, &web), (&swift_user, &swift)] {
+            let (primary, thumb, ratio) =
+                list_child(&server, user, auth, group.id).await;
+            // Exactly what upstream lists: the synthetic `<id>-<ts>` tag, 16:9.
+            assert!(
+                primary.starts_with(
+                    &child
+                        .id
+                        .to_string()
+                ),
+                "{primary}"
+            );
+            assert!((ratio - 16.0 / 9.0).abs() < 0.001, "{ratio}");
+            stock.push((primary, thumb));
+        }
+        assert_eq!(stock[0], stock[1], "every stock client sees identical tags");
+        let (stock_primary, stock_thumb) = stock[0].clone();
+        assert_eq!(m_primary, portrait_tag(&stock_primary));
+        assert_eq!(m_thumb, stock_thumb);
+
+        // --- Image requests (unauthenticated: the shape is chosen by tag) ---
+        let (content_type, size) =
+            get_image(&server, child.id, "primary", Some(&m_primary)).await;
+        assert_eq!((content_type.as_str(), size), ("image/jpeg", PORTRAIT));
+        for tag in [Some(stock_primary.as_str()), None, Some("whatever")] {
+            let (content_type, size) =
+                get_image(&server, child.id, "primary", tag).await;
+            assert_eq!(
+                (content_type.as_str(), size),
+                ("image/jpeg", LANDSCAPE),
+                "{tag:?}"
+            );
+        }
+        for tag in [Some(m_thumb.as_str()), None] {
+            let (_, size) = get_image(&server, child.id, "thumb", tag).await;
+            assert_eq!(size, LANDSCAPE, "Thumb is always wide: {tag:?}");
+        }
+
+        // --- After generation: a row exists, stock clients are still wide ---
+        let (m_primary2, m_thumb2, m_ratio2) =
+            list_child(&server, &moonfin_user, &moonfin, group.id).await;
+        let (w_primary2, w_thumb2, w_ratio2) =
+            list_child(&server, &web_user, &web, group.id).await;
+        assert!((m_ratio2 - 2.0 / 3.0).abs() < 0.001);
+        assert!((w_ratio2 - 16.0 / 9.0).abs() < 0.001, "{w_ratio2}");
+        assert!(!w_primary2.starts_with("portrait-"));
+        assert_eq!(m_primary2, portrait_tag(&w_primary2));
+        assert_eq!(m_thumb2, w_thumb2);
+        for (kind, tag, expected) in [
+            ("primary", m_primary2.as_str(), PORTRAIT),
+            ("primary", w_primary2.as_str(), LANDSCAPE),
+            ("thumb", w_thumb2.as_str(), LANDSCAPE),
+        ] {
+            let (_, size) = get_image(&server, child.id, kind, Some(tag)).await;
+            assert_eq!(size, expected, "{kind} {tag}");
+        }
+
+        // --- Regeneration changes the tags in both shapes, and the portrait
+        // render goes with the landscape one ---
+        let data_dir = &guard
+            .0
+            .config
+            .data_dir;
+        let portrait_file =
+            ImageService::image_path(data_dir, child.id, PORTRAIT_STEM, "jpg");
+        assert!(portrait_file.exists());
+        ImageService::invalidate_collection_image(data_dir, child.id, db)
+            .await
+            .unwrap();
+        assert!(!portrait_file.exists());
+        get_image(&server, child.id, "primary", None).await;
+        let (m_primary3, ..) =
+            list_child(&server, &moonfin_user, &moonfin, group.id).await;
+        let (w_primary3, ..) = list_child(&server, &web_user, &web, group.id).await;
+        assert_ne!(m_primary3, m_primary2);
+        assert_ne!(w_primary3, w_primary2);
+        let (_, size) =
+            get_image(&server, child.id, "primary", Some(&m_primary3)).await;
+        assert_eq!(size, PORTRAIT);
+    }
+
+    #[tokio::test]
+    async fn uploaded_collection_art_is_served_unchanged_to_every_client() {
+        let (server, guard, _dir) = test_server().await;
+        let db = &guard
+            .0
+            .db;
+        let data_dir = &guard
+            .0
+            .config
+            .data_dir;
+        let (group, child) = group_with_child(db, None).await;
+        let (moonfin_user, moonfin) = login_as(&server, "Moonfin for Android TV").await;
+        let (web_user, web) = login_as(&server, "Jellyfin Web").await;
+
+        // The user's own 300x450 poster.
+        let mut buf = Vec::new();
+        DynamicImage::ImageRgb8(RgbImage::from_pixel(300, 450, Rgb([10, 200, 30])))
+            .write_to(&mut Cursor::new(&mut buf), ImageFormat::Jpeg)
+            .unwrap();
+        ImageService::save_image(data_dir, child.id, ImageKind::Primary, &buf, db)
+            .await
+            .unwrap();
+        let stored = db::MediaImage::get_for_media(db, &child.id)
+            .await
+            .unwrap()
+            .primary
+            .remove(0);
+
+        let (m_primary, m_thumb, m_ratio) =
+            list_child(&server, &moonfin_user, &moonfin, group.id).await;
+        let (w_primary, w_thumb, w_ratio) =
+            list_child(&server, &web_user, &web, group.id).await;
+        assert_eq!(
+            m_primary,
+            stored
+                .id
+                .to_string()
+        );
+        assert_eq!(m_primary, w_primary, "same tag for every client");
+        assert_eq!(m_thumb, w_thumb);
+        assert!((m_ratio - 300.0 / 450.0).abs() < 0.001, "real aspect ratio");
+        assert_eq!(m_ratio, w_ratio);
+
+        // Even a portrait-selecting tag cannot reshape or regenerate it.
+        for (kind, tag) in [
+            ("primary", Some(m_primary.as_str())),
+            ("primary", Some("portrait-anything")),
+            ("primary", None),
+            ("thumb", Some(m_thumb.as_str())),
+        ] {
+            let (_, size) = get_image(&server, child.id, kind, tag).await;
+            assert_eq!(size, (300, 450), "{kind} {tag:?}");
+        }
+        assert!(
+            !ImageService::image_path(data_dir, child.id, PORTRAIT_STEM, "jpg")
+                .exists()
+        );
+    }
+
+    /// A Duotone cover of a group container's member is portrait in upstream
+    /// already: Moonfin gets exactly that image and the stock tag.
+    #[tokio::test]
+    async fn art_that_is_portrait_already_is_left_as_upstream_drew_it() {
+        let (server, guard, _dir) = test_server().await;
+        let db = &guard
+            .0
+            .db;
+        let duotone = CollectionImageConfig {
+            layout: CollectionPosterLayout::Duotone,
+            overlay: CollectionOverlay::None,
+            background_color: None,
+        };
+        let (group, child) = group_with_child(db, Some(duotone)).await;
+        let (moonfin_user, moonfin) = login_as(&server, "Moonfin for iOS").await;
+        let (web_user, web) = login_as(&server, "Jellyfin Web").await;
+
+        // Generate the cover, as the first image request does.
+        let (_, size) = get_image(&server, child.id, "primary", None).await;
+        assert_eq!(size, PORTRAIT);
+
+        let moonfin_listing =
+            list_child(&server, &moonfin_user, &moonfin, group.id).await;
+        let web_listing = list_child(&server, &web_user, &web, group.id).await;
+        assert_eq!(moonfin_listing, web_listing);
+        assert!((moonfin_listing.2 - 2.0 / 3.0).abs() < 0.001);
+        assert!(
+            !moonfin_listing
+                .0
+                .starts_with("portrait-")
+        );
+        assert!(
+            !ImageService::image_path(
+                &guard
+                    .0
+                    .config
+                    .data_dir,
+                child.id,
+                PORTRAIT_STEM,
+                "jpg"
+            )
+            .exists()
+        );
     }
 }

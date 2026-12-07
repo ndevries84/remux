@@ -228,6 +228,17 @@ impl ItemsQueryResultBuilder {
                 }
             }
         };
+        if crate::services::image::moonfin_portrait_art::prefers_portrait(
+            &self
+                .session
+                .device
+                .app_name,
+        ) {
+            crate::services::image::moonfin_portrait_art::reshape_listing(
+                &mut items, db,
+            )
+            .await;
+        }
         for item in &mut items {
             if item.collection_type == Some(api::CollectionType::Mixed) {
                 item.collection_type = self
@@ -3143,6 +3154,19 @@ pub async fn item_for_user(
         )
         .await;
     let mut base_item = api::db_media_to_item(media.clone(), false, &translations);
+    if crate::services::image::moonfin_portrait_art::prefers_portrait(
+        &session
+            .device
+            .app_name,
+    ) {
+        crate::services::image::moonfin_portrait_art::reshape_listing(
+            std::slice::from_mut(&mut base_item),
+            &state
+                .ctx
+                .db,
+        )
+        .await;
+    }
 
     if needs_streams {
         crate::conversions::apply_filename_probe_fallback(
