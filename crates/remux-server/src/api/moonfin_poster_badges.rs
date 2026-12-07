@@ -35,6 +35,7 @@ use crate::api::{MediaStream, MediaStreamType, VideoRange};
 /// Moonbase's `PosterBadgeMatcher.Version` for no rules and the default look
 /// (FNV-1a over the default look): what a server with poster badges
 /// unconfigured reports. Pinned by a test.
+#[cfg(test)]
 pub(crate) const EMPTY_VERSION: &str = "9fe99efaf6d4c4c5";
 
 // ---------------------------------------------------------------------------
@@ -837,16 +838,14 @@ const TRACK_TYPES: &[&str] = &[
 ];
 
 fn track_type_name(track: &MediaStream) -> Option<&'static str> {
-    track
-        .type_
-        .map(|t| match t {
-            MediaStreamType::Audio => "Audio",
-            MediaStreamType::Video => "Video",
-            MediaStreamType::Subtitle => "Subtitle",
-            MediaStreamType::EmbeddedImage => "EmbeddedImage",
-            MediaStreamType::Data => "Data",
-            MediaStreamType::Lyric => "Lyric",
-        })
+    Some(match track.type_ {
+        MediaStreamType::Audio => "Audio",
+        MediaStreamType::Video => "Video",
+        MediaStreamType::Subtitle => "Subtitle",
+        MediaStreamType::EmbeddedImage => "EmbeddedImage",
+        MediaStreamType::Data => "Data",
+        MediaStreamType::Lyric => "Lyric",
+    })
 }
 
 fn bool_text(value: bool) -> String {
@@ -951,11 +950,7 @@ pub(crate) fn track_property(
                 .index
                 .to_string(),
         ),
-        "IsDefault" => Some(bool_text(
-            track
-                .is_default
-                .unwrap_or(false),
-        )),
+        "IsDefault" => Some(bool_text(track.is_default)),
         "IsForced" => Some(bool_text(track.is_forced)),
         "IsExternal" => Some(bool_text(track.is_external)),
         "IsHearingImpaired" => Some(bool_text(track.is_hearing_impaired)),
@@ -967,8 +962,7 @@ pub(crate) fn track_property(
             .is_anamorphic
             .map(bool_text),
         "IsTextSubtitleStream" => Some(bool_text(
-            track.type_ == Some(MediaStreamType::Subtitle)
-                && track.is_text_subtitle_stream(),
+            track.type_ == MediaStreamType::Subtitle && track.is_text_subtitle_stream(),
         )),
         "AudioSpatialFormat" => Some(
             track
@@ -1698,7 +1692,7 @@ pub(crate) fn detect_presets(
 
     for track in tracks {
         match track.type_ {
-            Some(MediaStreamType::Video) => {
+            MediaStreamType::Video => {
                 let width = track
                     .width
                     .unwrap_or(0);
@@ -1707,7 +1701,7 @@ pub(crate) fn detect_presets(
                     video_width = width;
                 }
             }
-            Some(MediaStreamType::Audio) => {
+            MediaStreamType::Audio => {
                 best_audio = best_audio.min(audio_rank(track));
                 channels = channels.max(
                     track
@@ -1871,7 +1865,7 @@ pub(crate) fn pick_source(sources: Vec<SourceFile>) -> Option<SourceFile> {
     let pixels = |file: &SourceFile| {
         file.tracks
             .iter()
-            .filter(|t| t.type_ == Some(MediaStreamType::Video))
+            .filter(|t| t.type_ == MediaStreamType::Video)
             .map(|t| {
                 t.width
                     .unwrap_or(0)
@@ -1914,7 +1908,7 @@ mod tests {
         range: Option<VideoRangeType>,
     ) -> MediaStream {
         MediaStream {
-            type_: Some(MediaStreamType::Video),
+            type_: MediaStreamType::Video,
             width: Some(width),
             height: Some(height),
             codec: Some(codec.into()),
@@ -1925,7 +1919,7 @@ mod tests {
 
     fn audio(codec: &str, channels: i64, language: &str) -> MediaStream {
         MediaStream {
-            type_: Some(MediaStreamType::Audio),
+            type_: MediaStreamType::Audio,
             codec: Some(codec.into()),
             channels: Some(channels),
             language: Some(language.into()),
@@ -2252,7 +2246,7 @@ mod tests {
     fn boolean_and_enum_properties_read_like_jellyfin() {
         let tracks = vec![
             MediaStream {
-                is_default: Some(true),
+                is_default: true,
                 ..audio("ac3", 6, "eng")
             },
             video(3840, 2160, "hevc", Some(VideoRangeType::Hdr10)),

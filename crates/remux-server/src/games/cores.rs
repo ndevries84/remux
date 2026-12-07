@@ -329,6 +329,8 @@ impl Drop for Claim {
 
 struct Limits {
     max_download: u64,
+    /// Not enforced yet; carried so the configured cap is not lost.
+    #[allow(dead_code)]
     max_extract: u64,
 }
 

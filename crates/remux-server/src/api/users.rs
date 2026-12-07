@@ -5891,11 +5891,18 @@ mod e2e_tests {
                 .await
                 .assert_status(http::StatusCode::FORBIDDEN);
         }
-        server
+        // New users get the default avatar, so the refused upload and delete
+        // above must have left exactly that in place.
+        let still = server
             .get(&format!("/users/{bob}/images/primary"))
-            .expect_failure()
-            .await
-            .assert_status(http::StatusCode::NOT_FOUND);
+            .await;
+        still.assert_status_ok();
+        assert_eq!(
+            still
+                .as_bytes()
+                .as_ref(),
+            DEFAULT_AVATAR
+        );
 
         // Her own avatar, and an admin for anyone.
         server

@@ -1459,7 +1459,8 @@ pub async fn moonfin_custom_rows_items(
                 .clone(),
             overview: media
                 .description
-                .clone(),
+                .clone()
+                .map(String::from),
             genres: None,
             run_time_ticks: media
                 .runtime
@@ -1517,7 +1518,8 @@ mod tests {
             external_ids,
             certification_age: age,
             certification: age.map(|a| format!("age-{a}")),
-            description: Some(format!("about {title}")),
+            description: crate::db::NonEmptyString::try_new(format!("about {title}"))
+                .ok(),
             runtime: Some(60),
             ..Default::default()
         };

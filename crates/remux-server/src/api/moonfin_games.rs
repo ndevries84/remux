@@ -454,13 +454,13 @@ pub async fn games_detail(
 }
 
 #[derive(Deserialize)]
-struct CoreOverrideBody {
+pub struct CoreOverrideBody {
     #[serde(default)]
     core: Option<String>,
 }
 
 #[derive(Deserialize)]
-struct BackendOverrideBody {
+pub struct BackendOverrideBody {
     #[serde(default)]
     backend: Option<String>,
 }

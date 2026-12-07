@@ -39,9 +39,8 @@ use super::{
     items::apply_user_policy,
     moonfin_admin::{json_error, require_admin},
     moonfin_poster_badges::{
-        Badge, Config, EMPTY_VERSION, PRESETS, SourceFile, camel_case_keys,
-        describe_tracks, explain, matching_badges, pick_source, rules_for_viewer,
-        rules_version,
+        Badge, Config, PRESETS, SourceFile, camel_case_keys, describe_tracks, explain,
+        matching_badges, pick_source, rules_for_viewer, rules_version,
     },
     moonfin_settings::internal_error,
 };
@@ -112,7 +111,7 @@ async fn source_file(db: &SqlitePool, media: &mut db::Media) -> Option<SourceFil
 }
 
 #[derive(Debug, Default, Deserialize)]
-struct ItemsQuery {
+pub struct ItemsQuery {
     #[serde(alias = "Ids")]
     ids: Option<String>,
     #[serde(alias = "Profile")]
@@ -506,6 +505,7 @@ pub async fn moonfin_admin_poster_badges_put(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::moonfin_poster_badges::EMPTY_VERSION;
     use crate::api::{
         MediaSourceInfo, MediaStream, MediaStreamType, VideoRangeType,
         moonfin_test_support::{Harness, seed_movie_full},
@@ -521,7 +521,7 @@ mod tests {
 
     fn video(w: i64, h: i64, codec: &str, range: VideoRangeType) -> MediaStream {
         MediaStream {
-            type_: Some(MediaStreamType::Video),
+            type_: MediaStreamType::Video,
             width: Some(w),
             height: Some(h),
             codec: Some(codec.into()),
@@ -532,7 +532,7 @@ mod tests {
 
     fn audio(codec: &str, channels: i64, profile: Option<&str>) -> MediaStream {
         MediaStream {
-            type_: Some(MediaStreamType::Audio),
+            type_: MediaStreamType::Audio,
             codec: Some(codec.into()),
             channels: Some(channels),
             profile: profile.map(Into::into),

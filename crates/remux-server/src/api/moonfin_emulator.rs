@@ -59,7 +59,7 @@ const SELF_HOSTED_DATA_URL: &str = "./data/";
 const THREAD_REQUIRED_CORES: &[Core] = &[Core::Psp];
 
 #[derive(serde::Deserialize)]
-struct PlayerQuery {
+pub struct PlayerQuery {
     #[serde(default)]
     core: Option<String>,
 }

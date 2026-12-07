@@ -673,7 +673,9 @@ pub(crate) async fn build_row(
         row.items = order
             .into_iter()
             .take(MAX_OWNED)
-            .map(|m| db_media_to_item_for_list(m, false, None))
+            .map(|m| {
+                db_media_to_item_for_list(m, false, None, &db::Translations::none())
+            })
             .collect();
         break;
     }

@@ -1125,7 +1125,7 @@ pub async fn moonfin_admin_apply_defaults(
 }
 
 #[derive(Deserialize)]
-struct PushQuery {
+pub struct PushQuery {
     #[serde(default, alias = "Overwrite")]
     overwrite: bool,
 }

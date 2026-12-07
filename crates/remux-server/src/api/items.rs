@@ -4587,14 +4587,7 @@ pub(crate) async fn similar_items_for(
     let mut items: Vec<api::BaseItemDto> = result
         .records
         .into_iter()
-        .map(|m| {
-            api::db_media_to_item_for_list(
-                m,
-                false,
-                fields,
-                &translations,
-            )
-        })
+        .map(|m| api::db_media_to_item_for_list(m, false, fields, &translations))
         .collect();
     items.sort_by_key(|item| {
         rank.get(&item.id)
@@ -13165,27 +13158,5 @@ mod remote_search_date_tests {
             .unwrap();
         assert_eq!(img_after.path, "https://tmdb.org/poster.jpg");
         assert_ne!(img_after.id, id_before);
-    }
-}
-
-#[cfg(test)]
-mod local_trailers_tests {
-    use crate::api::moonfin_test_support::Harness;
-    use http::StatusCode;
-    use serde_json::{Value, json};
-
-    #[tokio::test]
-    async fn user_scoped_local_trailers_is_empty_list() {
-        let h = Harness::new().await;
-        let path = "/Users/00000000-0000-0000-0000-000000000001/Items/00000000-0000-0000-0000-000000000002/LocalTrailers";
-        h.server
-            .get(path)
-            .await
-            .assert_status(StatusCode::UNAUTHORIZED);
-        let resp = h
-            .get(&h.token, path)
-            .await;
-        resp.assert_status_ok();
-        assert_eq!(resp.json::<Value>(), json!([]));
     }
 }

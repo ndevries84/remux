@@ -37,8 +37,8 @@ pub mod alloc_stats;
 pub mod db;
 #[cfg(feature = "desktop")]
 pub mod embedded_static;
-pub mod ids;
 pub mod games;
+pub mod ids;
 pub mod intro;
 mod iptv;
 pub mod localization;
@@ -963,7 +963,10 @@ impl std::fmt::Debug for Secret {
 }
 
 impl Serialize for Secret {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
         serializer.serialize_str("<redacted>")
     }
 }

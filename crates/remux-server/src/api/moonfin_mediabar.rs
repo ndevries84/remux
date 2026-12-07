@@ -35,7 +35,6 @@
 use axum::{
     Json,
     extract::{RawQuery, State},
-    http::StatusCode,
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, Duration, Utc};
@@ -242,7 +241,12 @@ pub async fn moonfin_mediabar(
             .with_fields(Some(CARD_FIELDS.to_vec()))
             .with_permissions()
             .with_client_patches()
-            .build();
+            .build(
+                &state
+                    .ctx
+                    .db,
+            )
+            .await;
             Json(json!({
                 "Items": out.serialized_items(),
                 "TotalRecordCount": count,
@@ -421,7 +425,13 @@ impl Finder<'_> {
         .await
         .map_err(|e| format!("{e:?}"))?;
         Ok(built
-            .build()
+            .build(
+                &self
+                    .state
+                    .ctx
+                    .db,
+            )
+            .await
             .items)
     }
 

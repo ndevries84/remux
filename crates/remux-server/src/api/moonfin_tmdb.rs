@@ -28,7 +28,7 @@ use axum::{
 use chrono::{NaiveDate, Utc};
 use remux_macros::get;
 use remux_sdks::remux::AnyProviderIds;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::json;
 use sqlx::Row;
 use uuid::Uuid;

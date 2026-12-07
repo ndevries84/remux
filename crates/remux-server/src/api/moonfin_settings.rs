@@ -40,7 +40,7 @@ use tokio::sync::broadcast;
 use tracing::{error, warn};
 use uuid::Uuid;
 
-use crate::{AppContext, AppState, Config, db::auth::AuthSession};
+use crate::{AppContext, AppState, db::auth::AuthSession};
 
 /// Largest accepted profile-save body (real profiles are ~10-30 KB).
 pub(crate) const MAX_SAVE_BYTES: usize = 1024 * 1024;
@@ -1061,10 +1061,7 @@ mod tests {
     use axum_test::{TestResponse, TestServer};
     use http::{StatusCode, header};
     use serde_json::{Value, json};
-    use std::net::SocketAddr;
     use std::time::Duration;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::{TcpListener, TcpStream};
     use tower::Layer;
     use tower::util::MapRequestLayer;
 

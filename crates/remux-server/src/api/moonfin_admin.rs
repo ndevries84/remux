@@ -334,7 +334,7 @@ async fn user_settings_view(
 }
 
 #[derive(Deserialize)]
-struct ResetQuery {
+pub struct ResetQuery {
     profile: Option<String>,
 }
 

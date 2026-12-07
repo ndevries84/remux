@@ -1075,7 +1075,7 @@ async fn clear_cache(state: &AppState) -> Result<Cleared, sqlx::Error> {
 }
 
 #[derive(Deserialize)]
-struct KeyInfoQuery {
+pub struct KeyInfoQuery {
     key: Option<String>,
 }
 

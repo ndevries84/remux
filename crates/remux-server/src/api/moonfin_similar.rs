@@ -117,7 +117,7 @@ pub async fn moonfin_similar(
             limit: q.limit,
             offset: 0,
             exclude: &q.exclude,
-            user: &session.user,
+            session: &session,
             fields: None,
         },
     )

@@ -20,7 +20,7 @@ use crate::db::auth::AuthSession;
 
 /// Query accepted (and ignored) by the stubs; unknown params are fine.
 #[derive(Debug, Default, Deserialize)]
-struct IgnoredQuery {}
+pub struct IgnoredQuery {}
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 struct AnimeItemMarkers {
