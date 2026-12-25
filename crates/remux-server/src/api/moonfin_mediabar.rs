@@ -234,7 +234,8 @@ pub async fn moonfin_mediabar(
         Ok(items) => {
             let count = items.len();
             let out = ItemsQueryResultBuilder::with_dtos(
-                session.clone(),
+                &session.user,
+                &session.device,
                 items,
                 count as i64,
             )
@@ -417,8 +418,12 @@ impl Finder<'_> {
         let built = Box::pin(get_items(
             self.state
                 .clone(),
-            self.session
-                .clone(),
+            &self
+                .session
+                .user,
+            &self
+                .session
+                .device,
             q,
             false,
         ))

@@ -230,7 +230,6 @@ impl ItemsQueryResultBuilder {
         };
         crate::services::image::moonfin_portrait_art::reshape_for_client(
             &self
-                .session
                 .device
                 .app_name,
             &mut items,
@@ -3153,9 +3152,7 @@ pub async fn item_for_user(
         .await;
     let mut base_item = api::db_media_to_item(media.clone(), false, &translations);
     crate::services::image::moonfin_portrait_art::reshape_for_client(
-        &session
-            .device
-            .app_name,
+        &device.app_name,
         std::slice::from_mut(&mut base_item),
         &state
             .ctx
